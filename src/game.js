@@ -3,12 +3,14 @@
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
+  const accessibleStatus = document.getElementById("game-status");
   const nativeMeasureText = ctx.measureText.bind(ctx);
   const W = 1024;
   const H = 640;
   const ACTIVE_RUN_STORAGE_KEY = window.FoodAnimalsRunStorage?.STORAGE_KEY || "harvest-friends:active-run:v1";
   const ACTIVE_RUN_SAVE_VERSION = window.FoodAnimalsRunStorage?.SAVE_VERSION || 1;
-  const ACTIVE_RUN_AUTOSAVE_SECONDS = 0.75;
+  const ACTIVE_RUN_AUTOSAVE_SECONDS = 5;
+  const RUN_LOG_LIMIT = 120;
   const MENU_REBOOT_STATIC_STORAGE_KEY = "harvest-friends:menu-reboot-static:v1";
   const MENU_RETURN_REVEAL_STORAGE_KEY = "harvest-friends:menu-return-reveal:v1";
   const HORROR_MENU_UNLOCK_STORAGE_KEY = "harvest-friends:horror-menu-unlocked:v1";
@@ -231,6 +233,7 @@
   const { FINAL_TABS_STORY_ID, FINAL_TABS_STORY, STORY_MILESTONES } = storyData;
 
   const TEXT_LAYOUT_CACHE_LIMIT = 5000;
+  const IDLE_UPDATE_INTERVAL_MS = 250;
   const textMeasureCache = new Map();
   const wrappedTextCache = new Map();
   let assetDrawPending = false;
@@ -238,6 +241,11 @@
   let drawCount = 0;
   let skippedDrawCount = 0;
   let lastRenderContinuous = false;
+  let frameRequestPending = false;
+  let idleLoopTimer = null;
+  let lastAccessibleStatus = "";
+  let lastAccessibleStatusAt = 0;
+  let lastAccessiblePhaseKey = "";
 
   function rememberCacheEntry(cache, key, value) {
     return window.FoodAnimalsCanvasText.remember(cache, key, value, TEXT_LAYOUT_CACHE_LIMIT);
@@ -255,6 +263,7 @@
   function requestDraw() {
     assetDrawPending = true;
     renderDirty = true;
+    wakeGameLoop();
   }
 
   function drawFrame() {
@@ -262,6 +271,54 @@
     renderDirty = false;
     drawCount += 1;
     draw();
+    syncAccessibleStatus();
+  }
+
+  function accessibleUnitNames(units) {
+    return (units || [])
+      .filter((unit) => isUnit(unit) && !unit.dead)
+      .map((unit) => displayUnitShort(unit))
+      .join(", ");
+  }
+
+  function accessibleStatusText() {
+    const parts = [
+      `Round ${state.round}.`,
+      `Phase ${state.phase}.`,
+      `${state.gold} ${currencyTerm({ lower: true })}.`,
+      `${state.hearts} ${realityBroken() ? "hull" : "hearts"}.`,
+    ];
+    if (state.message) parts.push(`${state.message}.`);
+    if (state.phase === "prep") {
+      const team = accessibleUnitNames(state.board);
+      const shop = (state.shop || []).filter(Boolean).map((entry) => entryLabel(entry)).join(", ");
+      parts.push(team ? `Team: ${team}.` : "Team is empty.");
+      if (shop) parts.push(`Shop: ${shop}.`);
+    } else if (state.phase === "battle" && state.battle) {
+      const allies = state.battle.allies.filter((unit) => !unit.dead).length;
+      const enemies = state.battle.enemies.filter((unit) => !unit.dead).length;
+      parts.push(`${allies} allies and ${enemies} enemies remain.`);
+    }
+    if (state.activeStory) {
+      const beat = state.activeStory.beats?.[state.activeStory.index];
+      if (beat?.speaker || beat?.text) parts.push(`${beat.speaker || "Narrator"}: ${beat.text || ""}`);
+    }
+    if (state.optionsMenu?.open) parts.push("Options menu open.");
+    if (state.codexOpen) parts.push("Codex open.");
+    return parts.join(" ");
+  }
+
+  function syncAccessibleStatus(force = false) {
+    if (!accessibleStatus) return;
+    const now = performance.now();
+    const phaseKey = `${state.phase}|${state.round}|${state.message}|${Boolean(state.optionsMenu?.open)}|${Boolean(state.codexOpen)}`;
+    if (!force && phaseKey === lastAccessiblePhaseKey && now - lastAccessibleStatusAt < 1000) return;
+    const next = accessibleStatusText();
+    lastAccessiblePhaseKey = phaseKey;
+    lastAccessibleStatusAt = now;
+    if (next === lastAccessibleStatus) return;
+    lastAccessibleStatus = next;
+    accessibleStatus.textContent = next;
   }
 
   function normalizeRealityOverride(value) {
@@ -579,6 +636,7 @@
   };
   stateRef = state;
   let activeRunAutosaveTimer = 0;
+  let lastSilentSnapshotFingerprint = "";
   let lastActiveRunSaveJson = "";
   let pendingMergeCutsceneCommit = null;
   let pendingMergeCutsceneQueue = [];
@@ -592,6 +650,13 @@
     volumeSetting: null,
     lastSyncKey: null,
   };
+
+  function addRunLog(...entries) {
+    const values = entries.filter((entry) => typeof entry === "string" && entry.length > 0);
+    if (!values.length) return;
+    state.log.unshift(...values);
+    if (state.log.length > RUN_LOG_LIMIT) state.log.length = RUN_LOG_LIMIT;
+  }
   const gameSfx = {
     armed: false,
     volumeSetting: null,
@@ -828,7 +893,6 @@
     "victoryCutscene",
     "activeStory",
     "seenStoryMilestones",
-    "idleTime",
     "log",
   ];
   const RUN_SNAPSHOT_COMPACT_KEYS = new Set(["battle", "postCombatBattle", "lastCombatLedger"]);
@@ -874,6 +938,10 @@
     return snapshot;
   }
 
+  function runSnapshotFingerprint(snapshot) {
+    return JSON.stringify(snapshot, (key, value) => (key === "savedAt" ? undefined : value));
+  }
+
   function maxUidInValue(value) {
     if (!value || typeof value !== "object") return 0;
     let max = Number.isFinite(value.uid) ? value.uid : 0;
@@ -893,6 +961,7 @@
     if (!snapshot?.state || typeof snapshot.state !== "object") return false;
     const restored = cloneRunValue(snapshot.state);
     Object.assign(state, restored);
+    state.log = Array.isArray(state.log) ? state.log.slice(0, RUN_LOG_LIMIT) : [];
     state.runMode = normalizeRunMode(state.runMode);
     state.optionsMenu = { open: false, selected: "resume", savedAt: snapshot.savedAt || null, dragSlider: null };
     state.pointer = null;
@@ -957,8 +1026,11 @@
       }
       return false;
     }
+    const fingerprint = runSnapshotFingerprint(snapshot);
+    if (options.silent && fingerprint === lastSilentSnapshotFingerprint) return true;
     const saved = writeActiveRunRecord(snapshot);
     if (saved) {
+      lastSilentSnapshotFingerprint = fingerprint;
       if (state.optionsMenu) state.optionsMenu.savedAt = snapshot.savedAt;
       if (!options.silent && options.message !== false) state.message = "Run saved";
       if (!options.silent) playGameSfx("ui-confirm", { volume: 0.54 });
@@ -976,6 +1048,7 @@
   function updateRunAutosave(dt) {
     if (state.runConcluded) return;
     if (!shouldMarkActiveRunRoute()) return;
+    if (state.phase === "battle") return;
     activeRunAutosaveTimer += dt;
     if (activeRunAutosaveTimer < ACTIVE_RUN_AUTOSAVE_SECONDS) return;
     activeRunAutosaveTimer = 0;
@@ -2055,7 +2128,7 @@
     state.realityBroken = true;
     state.realityBreakTimer = REALITY_BREAK_REVEAL_SECONDS;
     state.message = copy("ui.reality.triggerMessage", "ILLUSION FAILURE - combat layer exposed");
-    state.log.unshift(copy("ui.reality.triggerLog", "Illusion failed: future war layer exposed"));
+    addRunLog(copy("ui.reality.triggerLog", "Illusion failed: future war layer exposed"));
     playGameSfx("reality-break-stinger", { theme: "horror", volume: 1.1 });
     playGameSfx("reality-break", { theme: "horror", volume: 0.45, rate: 0.86 });
   }
@@ -2508,16 +2581,20 @@
     if (!ledger) return null;
     const duration = Math.max(0.1, ledger.duration || 0.1);
     const events = ledger.events || [];
-    const allyStatusDamage = events.reduce((total, event) => (
-      event.type === "damage" && event.kind === "status" && ledgerUnitSide(ledger, event.sourceUid) === "ally"
-        ? total + (event.amount || 0)
-        : total
-    ), 0);
-    const shieldAbsorbed = events.reduce((total, event) => (
-      event.type === "damage" && ledgerUnitSide(ledger, event.targetUid) === "ally"
-        ? total + (event.shieldDamage || 0)
-        : total
-    ), 0);
+    const allyStatusDamage = Number.isFinite(ledger.ally?.statusDamageDealt)
+      ? ledger.ally.statusDamageDealt
+      : events.reduce((total, event) => (
+          event.type === "damage" && event.kind === "status" && ledgerUnitSide(ledger, event.sourceUid) === "ally"
+            ? total + (event.amount || 0)
+            : total
+        ), 0);
+    const shieldAbsorbed = Number.isFinite(ledger.ally?.shieldAbsorbed)
+      ? ledger.ally.shieldAbsorbed
+      : events.reduce((total, event) => (
+          event.type === "damage" && ledgerUnitSide(ledger, event.targetUid) === "ally"
+            ? total + (event.shieldDamage || 0)
+            : total
+        ), 0);
     const sustain = (ledger.ally?.healingReceived || 0) + (ledger.ally?.shieldingReceived || 0);
     const damageTaken = ledger.ally?.damageTaken || 0;
     return {
@@ -2798,7 +2875,7 @@
       target.haste = { remaining: buff.duration || 3, pct: buff.hastePct || 0.1 };
       target.attackBoost = { remaining: buff.duration || 3, pct: buff.attackPct || 0.08 };
       burst({ x: target.x, y: target.y }, arenaInfo(buff.arenaId).color);
-      state.log.unshift(`${target.short} carried ${buff.arenaShort} prep`);
+      addRunLog(`${target.short} carried ${buff.arenaShort} prep`);
     }
     state.arenaPrepBuff = null;
   }
@@ -2890,7 +2967,7 @@
     state.gold -= cost;
     openShopSlot(index);
     state.message = `Opened slot ${index + 1}`;
-    state.log.unshift(`${realityBroken() ? "Opened scan slot" : "Opened shop slot"} ${index + 1}`);
+    addRunLog(`${realityBroken() ? "Opened scan slot" : "Opened shop slot"} ${index + 1}`);
     playGameSfx("upgrade");
     return true;
   }
@@ -2975,7 +3052,7 @@
     });
     state.shopFrozen = state.shopFrozen.map((frozen, index) => Boolean(frozen && shopEntryAt(index)));
     state.message = `Odds up +1 ${rollTerm({ lower: true })}`;
-    state.log.unshift(`${upgradeTerm()} ${realityBroken() ? "rig" : "shop"} to level ${state.shopLevel}`);
+    addRunLog(`${upgradeTerm()} ${realityBroken() ? "rig" : "shop"} to level ${state.shopLevel}`);
     startShopSlotTransitions("upgrade", shopSlots.map((_, index) => index).filter((index) => shopEntryAt(index) && !state.shopFrozen[index]));
     playGameSfx("upgrade");
     return true;
@@ -3230,7 +3307,7 @@
       if (reward) state.gold = Math.min(ECONOMY.maxGold, state.gold + reward);
       state.message = `${itemDisplayShort(evolved)} mixed${reward ? ` +${reward} ${currencyTerm({ lower: true })}` : ""}`;
       mergeExplosion(itemRefSlot(keeper), evolved);
-      state.log.unshift(`${evolved.name} reached ${itemLevelLabel(evolved)}${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
+      addRunLog(`${evolved.name} reached ${itemLevelLabel(evolved)}${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
       playGameSfx("merge");
     });
   }
@@ -3713,7 +3790,7 @@
         if (reward) state.gold = Math.min(ECONOMY.maxGold, state.gold + reward);
         state.message = `${itemDisplayShort(evolved)} mixed${reward ? ` +${reward} ${currencyTerm({ lower: true })}` : ""}`;
         mergeExplosion(itemRefSlot(keeper), evolved);
-        state.log.unshift(`${evolved.name} reached ${itemLevelLabel(evolved)}${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
+        addRunLog(`${evolved.name} reached ${itemLevelLabel(evolved)}${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
         playGameSfx("merge");
       });
     }
@@ -3751,7 +3828,7 @@
       if (reward) state.gold = Math.min(ECONOMY.maxGold, state.gold + reward);
       state.message = `${evolved.short} evolved${reward ? ` +${reward} ${currencyTerm({ lower: true })}` : ""}`;
       mergeExplosion(targetArea === "board" ? boardSlots[targetIndex] : benchSlots[targetIndex], evolved);
-      state.log.unshift(`${evolved.name} reached ${evolved.tier} stars${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
+      addRunLog(`${evolved.name} reached ${evolved.tier} stars${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
       playGameSfx("merge");
     });
   }
@@ -3813,7 +3890,7 @@
       if (reward) state.gold = Math.min(ECONOMY.maxGold, state.gold + reward);
       state.message = `${evolved.short} evolved${reward ? ` +${reward} ${currencyTerm({ lower: true })}` : ""}`;
       mergeExplosion(keeper.area === "board" ? boardSlots[keeper.index] : benchSlots[keeper.index], evolved);
-      state.log.unshift(`${evolved.name} reached ${tier + 1} stars${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
+      addRunLog(`${evolved.name} reached ${tier + 1} stars${reward ? ` and earned ${reward} ${currencyTerm({ lower: true })}` : ""}`);
       playGameSfx("merge");
     });
   }
@@ -4226,7 +4303,7 @@
     state.selected = null;
     state.gold = Math.min(ECONOMY.maxGold, state.gold + value);
     state.message = `${displayUnitShort(unit)} sold +${value} ${currencyTerm({ lower: true })}`;
-    state.log.unshift(`Sold ${displayUnitFormName(unit)} for ${value} ${currencyTerm({ lower: true })}`);
+    addRunLog(`Sold ${displayUnitFormName(unit)} for ${value} ${currencyTerm({ lower: true })}`);
     playGameSfx("sell");
     return true;
   }
@@ -4248,7 +4325,7 @@
     state.selected = null;
     state.gold = Math.min(ECONOMY.maxGold, state.gold + value);
     state.message = `${displayItemShort(item)} sold +${value} ${currencyTerm({ lower: true })}`;
-    state.log.unshift(`Sold ${displayItemName(item)} for ${value} ${currencyTerm({ lower: true })}`);
+    addRunLog(`Sold ${displayItemName(item)} for ${value} ${currencyTerm({ lower: true })}`);
     playGameSfx("sell");
     return true;
   }
@@ -4268,7 +4345,7 @@
     state.selected = { area: source.area, index: source.index };
     state.gold = Math.min(ECONOMY.maxGold, state.gold + value);
     state.message = `${displayItemShort(item)} sold +${value} ${currencyTerm({ lower: true })}`;
-    state.log.unshift(`Sold ${displayItemName(item)} for ${value} ${currencyTerm({ lower: true })}`);
+    addRunLog(`Sold ${displayItemName(item)} for ${value} ${currencyTerm({ lower: true })}`);
     playGameSfx("sell");
     return true;
   }
@@ -5540,7 +5617,7 @@
         text,
       });
     });
-    [...lines].reverse().forEach((line) => state.log.unshift(line));
+    addRunLog(...lines);
     state.message = "Final objective: sever the command lattice.";
   }
 
@@ -5553,7 +5630,7 @@
       kind: "finalBoss",
       text,
     });
-    state.log.unshift(text);
+    addRunLog(text);
     state.message = "Pilot echo fragmenting";
   }
 
@@ -5978,7 +6055,7 @@
         : `${won ? "Pattern holds" : retryGiraffeBoss ? "Giraffe still active" : "Pattern breaks"} +${income.total} coins - choose a reward`
       : realityBroken() ? "Core offline" : "Run over";
     if (justBrokeReality && state.hearts > 0) state.message = "ILLUSION FAILURE - combat layer exposed";
-    state.log.unshift(finalVictory
+    addRunLog(finalVictory
       ? "Command lattice severed. Nursery sector unlocked."
       : realityBroken()
       ? (won ? `Relay opened +${income.total} scrap` : `Hull breach ${damage} +${income.total} scrap`)
@@ -6137,7 +6214,7 @@
       ref.unit.permanentHpBonus = (ref.unit.permanentHpBonus || 0) + gain;
       ref.unit.maxHp += gain;
       ref.unit.hp = Math.min(ref.unit.maxHp, ref.unit.hp + gain);
-      state.log.unshift(`${displayUnitShort(ref.unit)} gained ${gain} max HP`);
+      addRunLog(`${displayUnitShort(ref.unit)} gained ${gain} max HP`);
     });
   }
 
@@ -6596,7 +6673,7 @@
       if (rewardParticles.length) state.particles.push(...rewardParticles);
     }
     state.message = claimMessage;
-    state.log.unshift(claimLog);
+    addRunLog(claimLog);
     saveCurrentRunSilently();
     return true;
   }
@@ -6653,7 +6730,7 @@
     });
     state.seenStoryMilestones.push(milestone.id);
     state.message = milestone.title;
-    if (milestone.log) state.log.unshift(milestone.log);
+    if (milestone.log) addRunLog(milestone.log);
     return true;
   }
 
@@ -6690,7 +6767,7 @@
     });
     state.seenStoryMilestones.push(FINAL_TABS_STORY_ID);
     state.message = FINAL_TABS_STORY.title;
-    if (FINAL_TABS_STORY.log) state.log.unshift(FINAL_TABS_STORY.log);
+    if (FINAL_TABS_STORY.log) addRunLog(FINAL_TABS_STORY.log);
     return true;
   }
 
@@ -6825,7 +6902,7 @@
       state.seenStoryMilestones.push(LEVEL10_REVEAL_CUTSCENE_ID);
     }
     state.message = "Illusion failure";
-    state.log.unshift("Cutscene: level 10 reveal aftermath");
+    addRunLog("Cutscene: level 10 reveal aftermath");
     playGameSfx("reality-break", { theme: "horror", volume: 1.05, rate: 0.92 });
     return true;
   }
@@ -7263,21 +7340,22 @@
     updateBattleStatuses(battle, dt);
     updateBattleMold(battle);
     updateDrinkPulses(battle, dt);
-    const all = [...battle.allies, ...battle.enemies].filter((u) => !u.dead);
-    for (const unit of all) {
+    combatUnitScratch.length = 0;
+    appendLivingUnits(combatUnitScratch, battle.allies);
+    appendLivingUnits(combatUnitScratch, battle.enemies);
+    for (const unit of combatUnitScratch) {
+      if (unit.dead) continue;
       unit.cooldown -= dt * attackClockMultiplier(unit);
       if (unit.cooldown > 0) continue;
-      const foes = (unit.side === "ally" ? battle.enemies : battle.allies).filter((u) => !u.dead);
-      if (foes.length === 0) continue;
+      combatFoeScratch.length = 0;
+      appendLivingUnits(combatFoeScratch, unit.side === "ally" ? battle.enemies : battle.allies);
+      if (combatFoeScratch.length === 0) continue;
       unit.cooldown = unit.speed;
-      performCombatAction(unit, battle, foes);
+      performCombatAction(unit, battle, combatFoeScratch);
     }
-    battle.attacks = battle.attacks.filter((a) => (a.t -= dt) > 0);
-    battle.drinkTosses = (battle.drinkTosses || []).filter((toss) => {
-      toss.t -= dt;
-      if (toss.t > 0) return true;
+    compactTimedEntries(battle.attacks, dt);
+    compactTimedEntries(battle.drinkTosses || [], dt, (toss) => {
       drinkTossImpact(toss, battle);
-      return false;
     });
     captureDueCombatLedgerFrames(battle);
     if (isGiraffeBossRound(state.round) && battle.elapsed > BATTLE_TIMEOUT_SECONDS) {
@@ -7295,9 +7373,37 @@
     }
   }
 
+  const combatUnitScratch = [];
+  const combatFoeScratch = [];
+
+  function appendLivingUnits(target, units) {
+    for (const unit of units || []) {
+      if (!unit.dead) target.push(unit);
+    }
+    return target;
+  }
+
+  function compactTimedEntries(entries, dt, onExpired = null) {
+    if (!entries?.length) return entries;
+    let writeIndex = 0;
+    for (let readIndex = 0; readIndex < entries.length; readIndex += 1) {
+      const entry = entries[readIndex];
+      entry.t -= dt;
+      if (entry.t > 0) {
+        entries[writeIndex] = entry;
+        writeIndex += 1;
+      } else if (onExpired) {
+        onExpired(entry);
+      }
+    }
+    entries.length = writeIndex;
+    return entries;
+  }
+
   function updateBattleStatuses(battle, dt) {
-    const units = [...battle.allies, ...battle.enemies];
-    units.forEach((unit) => {
+    combatUnitScratch.length = 0;
+    combatUnitScratch.push(...battle.allies, ...battle.enemies);
+    combatUnitScratch.forEach((unit) => {
       if (unit.dead) return;
       const negativeDt = window.FoodAnimalsStatusRuntime.negativeStatusStep(dt, {
         itemReductionPct: unit.item?.statusDurationReductionPct || 0,
@@ -9306,7 +9412,7 @@
     if (state.realityBreakTimer > 0) state.realityBreakTimer = Math.max(0, state.realityBreakTimer - dt);
     const step = state.phase === "battle" ? dt * currentBattleSpeed() : dt;
     if (state.phase === "battle" && !phaseTransitionBlocksBattle()) updateBattle(step);
-    state.particles = window.FoodAnimalsParticleRuntime.update(state.particles, step);
+    if (state.particles.length) state.particles = window.FoodAnimalsParticleRuntime.update(state.particles, step);
   }
 
   function updateMergeCutscene(dt) {
@@ -20725,10 +20831,34 @@
     return hasActiveTimedVisuals();
   }
 
+  function scheduleGameLoop(continuous = shouldRenderContinuously()) {
+    if (frameRequestPending || idleLoopTimer) return;
+    if (continuous) {
+      frameRequestPending = true;
+      requestAnimationFrame(gameLoop);
+      return;
+    }
+    idleLoopTimer = window.setTimeout(() => {
+      idleLoopTimer = null;
+      frameRequestPending = true;
+      requestAnimationFrame(gameLoop);
+    }, IDLE_UPDATE_INTERVAL_MS);
+  }
+
+  function wakeGameLoop() {
+    if (idleLoopTimer) {
+      window.clearTimeout(idleLoopTimer);
+      idleLoopTimer = null;
+    }
+    scheduleGameLoop(true);
+  }
+
   function gameLoop(now) {
-    const dt = Math.min(0.05, ((now || 0) - state.lastTime) / 1000 || 1 / 60);
-    state.lastTime = now || 0;
+    frameRequestPending = false;
     const wasContinuous = shouldRenderContinuously();
+    const maxDt = wasContinuous ? 0.05 : IDLE_UPDATE_INTERVAL_MS / 1000;
+    const dt = Math.min(maxDt, ((now || 0) - state.lastTime) / 1000 || 1 / 60);
+    state.lastTime = now || 0;
     update(dt);
     const isContinuous = shouldRenderContinuously();
     lastRenderContinuous = isContinuous;
@@ -20737,10 +20867,10 @@
     } else {
       skippedDrawCount += 1;
     }
-    requestAnimationFrame(gameLoop);
+    scheduleGameLoop(isContinuous);
   }
 
-  function renderGameToText() {
+  function renderFullGameToText() {
     const rarityWeights = currentShopRarityWeights();
     const rarityOdds = shopRarityOdds();
     const enemyPreview = state.phase === "prep" ? ensureEnemyPreview() : state.enemyPreview?.units || [];
@@ -21973,7 +22103,7 @@
     state.realityBreakTimer = 0;
     state.message = story.title || "Conversation preview";
     state.log = [`Review route: ${state.message}`];
-    if (story.log) state.log.unshift(story.log);
+    if (story.log) addRunLog(story.log);
     startStoryConversation({
       id: story.id,
       title: story.title,
@@ -22142,12 +22272,97 @@
     };
   }
 
+  function compactUnitText(unit) {
+    if (!unit) return null;
+    return {
+      uid: unit.uid,
+      name: displayUnitShort(unit),
+      side: unit.side,
+      tier: unit.tier,
+      slot: unit.slot,
+      hp: Math.max(0, Math.round(unit.hp || 0)),
+      maxHp: Math.max(1, Math.round(unit.maxHp || 1)),
+      shield: Math.max(0, Math.round(unit.shield || 0)),
+      dead: Boolean(unit.dead),
+      statuses: activeStatusEffects(unit).map((effect) => effect.id),
+    };
+  }
+
+  function compactEntryText(entry) {
+    if (!entry) return null;
+    return {
+      kind: isItem(entry) ? "item" : "unit",
+      id: entry.id || entry.typeId,
+      name: entryLabel(entry),
+      tier: entry.tier || 1,
+      cost: entry.cost,
+    };
+  }
+
+  function renderCompactGameToText() {
+    const battle = visibleBattle();
+    const storyBeat = state.activeStory?.beats?.[state.activeStory.index] || null;
+    return JSON.stringify({
+      coordinateSystem: "Logical canvas 1024x640; origin top-left; x right; y down.",
+      runMode: state.runMode,
+      rng: rngRuntime.exportState(rngState),
+      phase: state.phase,
+      round: state.round,
+      gold: state.gold,
+      hearts: state.hearts,
+      shopLevel: state.shopLevel,
+      message: state.message,
+      reality: {
+        broken: realityBroken(),
+        copyTheme: currentCopyThemeId(),
+      },
+      arena: arenaText(),
+      traits: Object.fromEntries(Object.entries(TRAITS).map(([id, trait]) => [id, { label: traitDisplayText(id) || trait.label || id }])),
+      rendering: {
+        dirty: renderDirty,
+        continuous: shouldRenderContinuously(),
+        drawCount,
+        skippedDrawCount,
+      },
+      overlays: {
+        options: Boolean(state.optionsMenu?.open),
+        codex: Boolean(state.codexOpen),
+        combatLedger: Boolean(state.combatLedgerReview?.open),
+      },
+      story: state.activeStory ? {
+        id: state.activeStory.id,
+        title: state.activeStory.title,
+        index: state.activeStory.index,
+        total: state.activeStory.beats?.length || 0,
+        speaker: storyBeat?.speaker || null,
+        text: storyBeat?.text || null,
+      } : null,
+      shop: state.shop.map(compactEntryText),
+      bench: state.bench.map(compactEntryText),
+      itemBench: state.itemBench.map(compactEntryText),
+      board: state.board.map(compactEntryText),
+      drinks: state.drinks.map(compactEntryText),
+      battle: battle ? {
+        elapsed: Number((battle.elapsed || 0).toFixed(2)),
+        result: battle.result || null,
+        allies: battle.allies.map(compactUnitText),
+        enemies: battle.enemies.map(compactUnitText),
+      } : null,
+      lastCombat: state.lastCombatLedger ? combatLedgerTeamStats(state.lastCombatLedger) : null,
+    });
+  }
+
+  function renderGameToText(options = {}) {
+    return options?.detail === "full" ? renderFullGameToText() : renderCompactGameToText();
+  }
+
   window.render_game_to_text = renderGameToText;
-  window.advanceTime = (ms) => {
+  window.render_game_to_text_full = renderFullGameToText;
+  window.advanceTime = (ms, options = {}) => {
     const steps = Math.max(1, Math.round(ms / (1000 / 60)));
     for (let i = 0; i < steps; i++) update(1 / 60);
     drawFrame();
-    return renderGameToText();
+    return options.renderState ? renderGameToText() : undefined;
   };
   window.__foodAnimals = {
     state,
@@ -22233,6 +22448,7 @@
   canvas.addEventListener("pointerdown", armGameSfx);
   canvas.addEventListener("pointerdown", armGameMusic);
   canvas.addEventListener("pointerdown", (event) => {
+    canvas.focus({ preventScroll: true });
     onPointerDown(event);
     requestDraw();
   });
@@ -22275,7 +22491,6 @@
     applySmokeScenario();
     applyInitialRouteScreen();
   }
-  markActiveRunRoute();
   warmUiSprites([
     COZY_AWNING_TRANSITION_SRC,
     realityBroken() ? REALITY_BATTLE_DEPLOY_OVERLAY_SRC : COZY_BATTLE_DEPLOY_OVERLAY_SRC,
@@ -22285,6 +22500,7 @@
     realityBroken() ? REALITY_BATTLE_RESULT_RUN_OVER_TITLE_SRC : COZY_BATTLE_RESULT_RUN_OVER_TITLE_SRC,
   ]);
   ensureEnemyPreview();
+  markActiveRunRoute();
   drawFrame();
-  requestAnimationFrame(gameLoop);
+  wakeGameLoop();
 })();

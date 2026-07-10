@@ -1280,15 +1280,12 @@ function closeFieldGuide() {
   render();
 }
 
-function preloadFieldGuideNeighbors() {
-  const pages = currentFieldGuidePages();
-  [-1, 0, 1].forEach((offset) => {
-    const page = pages[(state.fieldGuideIndex + offset + pages.length) % pages.length];
-    if (page.chromaKey) {
-      resolveFieldGuideImageSrc(page);
-      return;
-    }
-    const img = new Image();
+  function preloadFieldGuideNeighbors() {
+    const pages = currentFieldGuidePages();
+    [-1, 0, 1].forEach((offset) => {
+      const page = pages[(state.fieldGuideIndex + offset + pages.length) % pages.length];
+      if (page.chromaKey) return;
+      const img = new Image();
     img.src = page.src;
   });
 }
