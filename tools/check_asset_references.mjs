@@ -9,7 +9,6 @@ const scannedFiles = ["index.html"];
 const scannedExtensions = new Set([".css", ".html", ".js"]);
 const assetPattern = /(?:^|["'(`=\s])((?:\.\.\/)?assets\/[^"'`)<>\s]+)(?=["'`)\s]|$)/g;
 const htmlRefPattern = /\b(?:href|src)=["']([^"']+)["']/gi;
-const scriptGroupPattern = /\[\s*"([a-z0-9-]+)"\s*,\s*"[^"]+"\s*\]/gi;
 
 function walk(dir) {
   const absDir = path.join(repoRoot, dir);
@@ -73,20 +72,8 @@ function collectLiteralReferences(files) {
   return references;
 }
 
-function collectScriptLoaderReferences(references) {
-  const sourceFile = "src/app-scripts.js";
-  const abs = path.join(repoRoot, sourceFile);
-  if (!fs.existsSync(abs)) return;
-  const content = fs.readFileSync(abs, "utf8");
-  scriptGroupPattern.lastIndex = 0;
-  for (const match of content.matchAll(scriptGroupPattern)) {
-    addReference(references, sourceFile, lineNumberFor(content, match.index), `src/${match[1]}.js`);
-  }
-}
-
 const files = [...scannedFiles, ...scannedRoots.flatMap(walk)].filter((file, index, all) => all.indexOf(file) === index);
 const references = collectLiteralReferences(files);
-collectScriptLoaderReferences(references);
 
 const missing = [];
 for (const [relPath, refs] of references.entries()) {

@@ -93,9 +93,10 @@ http://127.0.0.1:8173/local-test-pages/conversation-horror.html
 
 ## Code Map
 
+- `tools/runtime-entry-groups.mjs`
+  - Source of truth for which `src/` scripts go into the `startMenu`, `openingVn`, and `game` bundles, and in what order. Keep dependency scripts before consumers.
 - `src/app-scripts.js`
-  - Static script loader and cache-token manifest for the `startMenu`, `openingVn`, and `game` script groups.
-  - Keep dependency scripts before consumers, then run `npm run update:script-versions` after browser-loaded script edits.
+  - Hand-maintained static loader that picks a `dist/*.bundle.js` entry. `npm run build:runtime` rewrites only its content-hash cache tokens (and the field-guide worker's `?v=` token in `src/field-guide-runtime.js`); after browser-loaded script edits run `npm run build:runtime`, then `npm run update:script-versions`.
 - `src/rng-runtime.js`
   - Seed normalization and deterministic random stream helpers used by the game route; `?seed=<value>` reproduces shop/enemy/combat random choices.
 - `src/dynamic-asset-manifest.js`
@@ -186,9 +187,10 @@ Generate a non-failing balance snapshot for shop rarity, roll costs, item prices
 npm run report:balance
 ```
 
-Refresh static script cache keys from file-content hashes after changing browser-loaded scripts:
+Rebuild the runtime bundles and refresh static script cache keys after changing browser-loaded scripts:
 
 ```powershell
+npm run build:runtime
 npm run update:script-versions
 ```
 

@@ -137,11 +137,12 @@ Document new background sets in `assets/backgrounds/README.md`, including ratio,
 
 ## Cache Tokens
 
-Browser-loaded scripts use content-hash cache tokens from `src/app-scripts.js`.
+Most browser-loaded scripts ship as generated bundles in `dist/`, listed with content-hash cache tokens in `src/app-scripts.js`. Bundle contents and order come from `tools/runtime-entry-groups.mjs`. Two scripts ship unbundled: `src/app-scripts.js` (its own token is in the HTML pages, kept by `npm run update:script-versions`) and `src/field-guide-worker.js` (its `?v=` token in `src/field-guide-runtime.js` is rewritten by `npm run build:runtime`).
 
 After changing browser-loaded scripts:
 
 ```powershell
+npm run build:runtime
 npm run update:script-versions
 ```
 

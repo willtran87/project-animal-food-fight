@@ -47,6 +47,32 @@ const server = await ensureServer();
 const browser = await loadPlaywright().chromium.launch({ headless: true });
 const browserErrors = [];
 
+// Waits until no tracked request has been in flight for idleMs. Playwright's "networkidle" also
+// counts traffic its request events never report (e.g. streaming music), so on some runs it
+// never fires even though every page request has finished. Screenshots only need images, so
+// streamed media is ignored here.
+function trackNetwork(page) {
+  const inflight = new Set();
+  let lastChange = Date.now();
+  page.on("request", (request) => {
+    if (request.resourceType() === "media") return;
+    inflight.add(request);
+    lastChange = Date.now();
+  });
+  const settle = (request) => { if (inflight.delete(request)) lastChange = Date.now(); };
+  page.on("requestfinished", settle);
+  page.on("requestfailed", settle);
+  return async function waitForQuietNetwork({ idleMs = 500, timeout = 30000 } = {}) {
+    const deadline = Date.now() + timeout;
+    while (inflight.size || Date.now() - lastChange < idleMs) {
+      if (Date.now() > deadline) {
+        throw new Error(`Network stayed busy for ${timeout}ms: ${[...inflight].map((request) => request.url()).join(", ")}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+}
+
 async function openGame({ record = null, mobile = false, route = "", viewport = null, manualTime = true } = {}) {
   const context = await browser.newContext(mobile
     ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 }
@@ -65,9 +91,10 @@ async function openGame({ record = null, mobile = false, route = "", viewport = 
   }, { record, storageKey, manualTime });
   const page = await context.newPage();
   page.on("pageerror", (error) => browserErrors.push(error.message));
+  const waitForQuietNetwork = trackNetwork(page);
   await page.goto(`${baseUrl}/local-test-pages/game.html${route || (record ? "?continue=1" : "")}`);
   await page.waitForFunction(() => Boolean(window.__foodAnimals), {}, { polling: 100 });
-  return { page, context };
+  return { page, context, waitForQuietNetwork };
 }
 
 try {
@@ -325,6 +352,7 @@ try {
       }, { record, key: storageKey });
       const page = await context.newPage();
       page.on("pageerror", (error) => browserErrors.push(error.message));
+      const waitForQuietNetwork = trackNetwork(page);
       try {
         await page.goto(`${baseUrl}/`);
         await page.waitForFunction(() => window.render_game_to_text);
@@ -333,9 +361,9 @@ try {
         const frame = page.frameLocator(".campaign-frame");
         await frame.locator("#game").waitFor({ state: "visible" });
         const canvas = frame.locator("#game");
-        await canvas.evaluate(() => {
-          if (!window.__foodAnimals) throw new Error("game did not initialize");
-        });
+        // The canvas is in the DOM before game.js finishes starting; wait for the game itself.
+        const gameFrame = await (await canvas.elementHandle()).ownerFrame();
+        await gameFrame.waitForFunction(() => Boolean(window.__foodAnimals), {}, { polling: 100, timeout: 30000 });
         const before = await canvas.evaluate(() => {
           const state = window.__foodAnimals.state;
           return { gold: state.gold, endingPending: state.endingPending, concluded: state.runConcluded, rngCalls: state.rngCalls };
@@ -361,7 +389,7 @@ try {
           assert.equal(await canvas.evaluate(() => window.__foodAnimals.state.phase), "victoryCutscene");
         } else {
           await canvas.evaluate(() => window.advanceTime(120000));
-          await page.waitForLoadState("networkidle");
+          await waitForQuietNetwork();
           await canvas.evaluate(() => window.advanceTime(16));
           const outputDir = path.join(repoRoot, "output", "ending-recovery");
           fs.mkdirSync(outputDir, { recursive: true });
@@ -383,12 +411,12 @@ try {
         if (checkpoint === "handoff") {
           const outputDir = path.join(repoRoot, "output", "ending-recovery");
           fs.mkdirSync(outputDir, { recursive: true });
-          await page.waitForLoadState("networkidle");
+          await waitForQuietNetwork();
           await canvas.evaluate(() => window.advanceTime(16));
           await page.screenshot({ path: path.join(outputDir, "mobile-dialogue.png") });
           const desktop = await openGame({ record, viewport: { width: 2560, height: 1600 } });
           try {
-            await desktop.page.waitForLoadState("networkidle");
+            await desktop.waitForQuietNetwork();
             await desktop.page.evaluate(() => window.advanceTime(500));
             assert.equal(await desktop.page.evaluate(() => window.__foodAnimals.state.activeStory.index), 1);
             await desktop.page.screenshot({ path: path.join(outputDir, "high-dialogue.png") });
@@ -555,7 +583,7 @@ try {
     const outputDir = path.join(repoRoot, "output", "fullscreen-story-recovery");
     fs.mkdirSync(outputDir, { recursive: true });
     for (const size of ["high", "desktop", "mobile"]) {
-      const { page, context } = await openGame({ mobile: size === "mobile", viewport: size === "high" ? { width: 2560, height: 1600 } : null, manualTime: false });
+      const { page, context, waitForQuietNetwork } = await openGame({ mobile: size === "mobile", viewport: size === "high" ? { width: 2560, height: 1600 } : null, manualTime: false });
       try {
         await page.keyboard.press("f");
         await page.waitForFunction(() => Boolean(document.fullscreenElement), {}, { polling: 100 });
@@ -566,7 +594,7 @@ try {
           window.__foodAnimals.startStoryConversation({ ...story, id: "fullscreen-test", index: 0, beats: story.beats.slice(0, 2) });
           window.advanceTime(1000);
         });
-        await page.waitForLoadState("networkidle");
+        await waitForQuietNetwork();
         await page.evaluate(() => window.advanceTime(16));
         await page.screenshot({ path: path.join(outputDir, `${size}-story.png`) });
         if (size === "mobile") {
