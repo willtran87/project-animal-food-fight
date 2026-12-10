@@ -1,6 +1,6 @@
 # Runtime Architecture
 
-Project Animal Food Fight is a static browser game. There is no bundler or framework runtime: HTML pages load `src/app-scripts.js`, the script loader appends ordered browser scripts, and each script publishes a small `window.FoodAnimals...` API for later scripts to consume.
+Project Animal Food Fight is a static browser game with no framework runtime. HTML pages load `src/app-scripts.js`, which selects a generated entry bundle. `tools/build_runtime_bundles.mjs` concatenates the ordered classic scripts itself and only minifies the result with esbuild's `transform` API. Nothing is bundled and no imports are resolved, so each source file must stay a self-contained IIFE with no `import`/`export`; each helper publishes a small `window.FoodAnimals...` API for later scripts to consume.
 
 The current shape is intentionally split between lightweight entry screens and one large game orchestrator:
 
@@ -47,11 +47,11 @@ flowchart TD
 
 ## Script Loading Contract
 
-`src/app-scripts.js` is the source of truth for browser script order. Its `SCRIPT_GROUPS` entries must keep dependencies before consumers. The game group loads helpers, rendering utilities, route/test utilities, static data, and finally `src/game.js`.
+`tools/runtime-entry-groups.mjs` is the source of truth for script order within each bundle. Its `runtimeEntryGroups` entries must keep dependencies before consumers. The game group loads helpers, rendering utilities, route/test utilities, static data, and finally `src/game.js`. `src/app-scripts.js` selects the generated bundle and its content-hashed cache token.
 
 ```mermaid
 flowchart LR
-  AppScripts["src/app-scripts.js"]
+  AppScripts["tools/runtime-entry-groups.mjs (build order)"]
   StartGroup["startMenu group"]
   OpeningGroup["openingVn group"]
   GameGroup["game group"]
@@ -73,9 +73,9 @@ flowchart LR
 
 Maintenance notes:
 
-- Add a new browser-loaded script to the right `SCRIPT_GROUPS` entry before any file that reads its `window.FoodAnimals...` export.
-- After changing browser-loaded scripts, run `npm run update:script-versions` so HTML pages and `src/app-scripts.js` get fresh cache tokens.
-- `npm run check:assets` validates literal `assets/`, `src/`, and `styles/` references, plus script names declared in `SCRIPT_GROUPS`.
+- Add a new browser-loaded script to the right `runtimeEntryGroups` entry before any file that reads its `window.FoodAnimals...` export.
+- After changing browser-loaded scripts, run `npm run build:runtime` and then `npm run update:script-versions` to regenerate bundles and cache tokens.
+- `npm run check:runtime-bundles` verifies bundle freshness; `npm run check:assets` validates literal asset and source references.
 
 ## Module Families
 
@@ -88,6 +88,26 @@ The codebase uses classic script globals rather than imports. Most helper files 
 | Runtime rules | `shop-flow-runtime.js`, `shop-transaction-runtime.js`, `merge-runtime.js`, `battle-flow-runtime.js`, `battle-ability-runtime.js`, `battle-item-runtime.js`, `enemy-team-runtime.js`, `reward-runtime.js`, `status-runtime.js`, `run-storage.js` | Pure or mostly pure decisions used by `game.js` and unit-tested by `npm run check:logic`. |
 | Canvas drawing | `canvas-ui.js`, `canvas-text.js`, `card-canvas.js`, `battle-canvas.js`, `slot-canvas.js`, `codex-canvas.js`, `combat-ledger-canvas.js`, `transition-canvas.js`, `story-canvas.js`, `reality-fx-canvas.js`, `selected-panel-canvas.js` | Shared drawing, layout, hit geometry, and animation helpers for the single canvas game surface. |
 | Browser services | `audio-settings.js`, `audio-runtime.js`, `runtime-assets.js`, `rng-runtime.js`, `dynamic-asset-manifest.js`, `route-harness.js`, `interaction-runtime.js`, `drag-drop-runtime.js`, `options-menu-runtime.js`, `food-lob-runtime.js`, `field-guide-runtime.js` | Local storage, audio, seeded randomness, dynamic asset manifests, asset caching, route params, input helpers, DOM effects, and test harness support. |
+
+## Copy Presentation Boundary
+
+`src/copy-presentation.js` owns cozy/horror copy lookup, unit/catalog/item names, type labels, terminology, UI colors, and arena presentation. `FoodAnimalsCopyPresentation.create` receives copy data, arena colors, the live `realityBroken` callback, the existing entry classifiers, and `isCatalogLine`. It returns a frozen helper API without reading state during construction.
+
+In horror mode, units without authored horror copy get generic `<line> Mk <tier>` names, but only for shop-catalog lines (`isCatalogLine`). Units outside the catalog, such as the final boss, its minions and the giraffe boss, keep their own authored `name` and `short`.
+
+The module does not own game state, caches, DOM/canvas objects, timers, randomness, or saves. Theme selection is evaluated on every call, so story-driven and manual theme changes remain live. Arena presentation returns cloned effect objects. Theme transitions, generated-text caching, and mechanical item descriptions remain in `game.js`.
+
+`npm run check:copy-presentation` covers catalog unit tiers 1-4, the non-catalog boss and minion lines (minion tiers 1-5), items, arenas, theme switching, fallbacks, and read-only inputs (game data is wrapped by `tools/read_only_guard.mjs` so any write throws; `npm run check:read-only-guard` tests the guard itself). It uses stand-in dependencies, so `npm run check:copy-wiring` loads the real game in a browser and checks the `create(...)` wiring in `game.js`: reality override vs. story flag, drink/topping classification, and catalog-only generic names. Keep future extractions equally bounded: establish a baseline, move behavior without redesigning it, compare outputs, and run the full check suite before expanding scope.
+
+## Ledger Statistics Boundary
+
+`src/combat-ledger-runtime.js` owns whole-battle and per-frame ledger summaries through `teamStats` and `frameTeamStats`, plus the existing numeric presentation rule exposed as `statNumber`. These helpers only read supplied ledger data; event capture, battle updates, replay selection, rendering, and saving remain with their existing owners. `game.js` delegates through thin wrappers to preserve its call sites.
+
+Whole-battle status-damage and absorbed-shield summaries prefer finite retained counters, including zero, and fall back to events for older ledgers. A replay frame owns the events in `(previous timestamp, current timestamp]`; the first frame includes time-zero events, and among frames sharing a timestamp the earliest owns them. `src/combat-ledger-capture.js` adds each event to its frame's `allyFlow` totals as it is recorded, so `frameTeamStats` stays exact after the event history is trimmed to `COMBAT_LEDGER_MAX_EVENTS`. Ledgers whose frames lack `allyFlow` (older saves) are recounted from retained events. `frameIndexForEvent` maps an event to the frame that owns it, and `nearestEventForFrame` prefers the latest event inside the frame's window.
+
+`teamStats` and the projected team stats return unrounded rates (`dps`, `incomingPerSecond`, `sustainPerSecond`, `effectiveDps`, `dotPerTick`). `formatRate` (used by `formatStatRate` in `game.js`) rounds them once for display, picking one decimal or a whole number from the 0.1-rounded value; `roundedTeamStatRates` gives a compact 0.1-rounded copy for `render_game_to_text`. The ledger's "big moments" filter sizes a hit by `amount` (already HP plus shield), falling back to `hpDamage + shieldDamage` for events without it.
+
+These rules are covered by `npm run check:ledger-statistics`, including frame totals under event trimming (checked against a full recount), event/frame mapping, rate rounding, array/record unit formats, invalid frame indices, and read-only inputs.
 
 ## Game State Flow
 

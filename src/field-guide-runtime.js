@@ -159,7 +159,7 @@
       return null;
     }
     try {
-      const workerUrl = new URL("src/field-guide-worker.js?v=worker-1", document.baseURI || window.location.href);
+      const workerUrl = new URL("src/field-guide-worker.js?v=h-39744e37cb12", document.baseURI || window.location.href);
       chromaWorker = new Worker(workerUrl, { name: "field-guide-chroma" });
     } catch {
       chromaWorker = null;

@@ -60,6 +60,7 @@ export const runtimeEntryGroups = Object.freeze({
     "story-canvas",
     "presentation-data",
     "copy-data",
+    "copy-presentation",
     "story-data",
     "trait-arena-data",
     "unit-data",

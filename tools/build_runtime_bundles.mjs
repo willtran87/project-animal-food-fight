@@ -10,6 +10,14 @@ const repoRoot = path.resolve(toolsDir, "..");
 const distDir = path.join(repoRoot, "dist");
 const appScriptsPath = path.join(repoRoot, "src", "app-scripts.js");
 const checkOnly = process.argv.includes("--check");
+// The field-guide worker is loaded by URL rather than bundled, so its cache token lives in the
+// runtime that starts it. Rewrite that token from the worker's content hash before bundling.
+const workerPath = path.join(repoRoot, "src", "field-guide-worker.js");
+const workerLoaderPath = path.join(repoRoot, "src", "field-guide-runtime.js");
+// Only a quoted URL literal matches: comments mentioning the path are left alone, and the token
+// can't run past whitespace or the closing quote.
+const workerUrlPattern = /(["'`])(src\/field-guide-worker\.js\?v=)[^"'`\s]+\1/g;
+const sourceOverrides = new Map();
 
 function hashContent(content) {
   return `h-${crypto.createHash("sha256").update(content).digest("hex").slice(0, 12)}`;
@@ -22,7 +30,8 @@ function readText(filePath) {
 async function bundleContent(entry, names) {
   const sections = names.map((name) => {
     const relativePath = `src/${name}.js`;
-    const source = readText(path.join(repoRoot, relativePath)).trimEnd();
+    const absolutePath = path.join(repoRoot, relativePath);
+    const source = (sourceOverrides.get(absolutePath) ?? readText(absolutePath)).trimEnd();
     return `/* ${relativePath} */\n${source}`;
   });
   const result = await transform(sections.join("\n\n"), {
@@ -39,6 +48,37 @@ function replaceBundleVersion(source, entry, fileName, version) {
   if (!pattern.test(source)) throw new Error(`Missing ${entry} bundle entry in src/app-scripts.js`);
   return source.replace(pattern, `$1${version}$2`);
 }
+
+// Every bundle must be named in all three places; otherwise a bundle is silently never built
+// (missing group) or never loaded (missing loader entry).
+function assertBundleListsAgree() {
+  const loaderEntries = [...readText(appScriptsPath).matchAll(/(\w+):\s*\[\s*"dist\/[^"]+"/g)].map((match) => match[1]);
+  const lists = {
+    "runtimeEntryGroups (tools/runtime-entry-groups.mjs)": Object.keys(runtimeEntryGroups),
+    "runtimeBundleFiles (tools/runtime-entry-groups.mjs)": Object.keys(runtimeBundleFiles),
+    "BUNDLE_ENTRIES (src/app-scripts.js)": loaderEntries,
+  };
+  const all = [...new Set(Object.values(lists).flat())].sort();
+  const problems = Object.entries(lists).flatMap(([name, keys]) => {
+    const missing = all.filter((key) => !keys.includes(key));
+    const duplicated = keys.filter((key, index) => keys.indexOf(key) !== index);
+    return [
+      ...(missing.length ? [`${name} is missing: ${missing.join(", ")}`] : []),
+      ...(duplicated.length ? [`${name} repeats: ${duplicated.join(", ")}`] : []),
+    ];
+  });
+  if (problems.length) throw new Error(`Runtime bundle lists disagree:\n- ${problems.join("\n- ")}`);
+}
+assertBundleListsAgree();
+
+const originalWorkerLoader = readText(workerLoaderPath);
+const workerUrlMatches = originalWorkerLoader.match(workerUrlPattern) || [];
+if (workerUrlMatches.length !== 1) {
+  throw new Error(`Expected exactly one quoted src/field-guide-worker.js?v=... URL in src/field-guide-runtime.js, found ${workerUrlMatches.length}`);
+}
+const workerToken = hashContent(readText(workerPath));
+const workerLoader = originalWorkerLoader.replace(workerUrlPattern, (_, quote, prefix) => `${quote}${prefix}${workerToken}${quote}`);
+sourceOverrides.set(workerLoaderPath, workerLoader);
 
 const bundles = await Promise.all(Object.entries(runtimeEntryGroups).map(async ([entry, names]) => {
   const fileName = runtimeBundleFiles[entry];
@@ -59,6 +99,7 @@ for (const bundle of bundles) {
   if (current !== bundle.content) stale.push(path.relative(repoRoot, outputPath));
 }
 if (originalAppScripts !== appScripts) stale.push(path.relative(repoRoot, appScriptsPath));
+if (originalWorkerLoader !== workerLoader) stale.push(path.relative(repoRoot, workerLoaderPath));
 
 if (checkOnly) {
   if (stale.length) {
@@ -73,4 +114,5 @@ if (checkOnly) {
 fs.mkdirSync(distDir, { recursive: true });
 for (const bundle of bundles) fs.writeFileSync(path.join(distDir, bundle.fileName), bundle.content);
 fs.writeFileSync(appScriptsPath, appScripts);
+if (originalWorkerLoader !== workerLoader) fs.writeFileSync(workerLoaderPath, workerLoader);
 console.log(`Built ${bundles.length} runtime bundles.`);
