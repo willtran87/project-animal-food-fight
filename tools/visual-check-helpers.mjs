@@ -54,9 +54,22 @@ export async function ensureServer(targetPath = "/") {
     stdio: "ignore",
     windowsHide: true,
   });
+  // Stop the server whenever this process ends, however it ends. Callers also kill it in their
+  // own finally blocks, but a failure before their try (e.g. Chromium not launching) would
+  // otherwise orphan it, and later runs would silently reuse a server from another checkout.
+  const stop = () => {
+    if (child.exitCode === null && !child.killed) child.kill();
+  };
+  process.once("exit", stop);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      stop();
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    });
+  }
   const ready = await waitForServer(target);
   if (!ready) {
-    child.kill();
+    stop();
     throw new Error(`Could not start local static server at ${baseUrl}`);
   }
   return child;

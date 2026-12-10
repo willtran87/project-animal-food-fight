@@ -134,15 +134,18 @@ Rules:
 
 Primary files:
 
-- `src/app-scripts.js`: add the script to the appropriate `SCRIPT_GROUPS` entry.
-- `tools/check_asset_references.mjs`: already checks that declared script names exist.
+- `tools/runtime-entry-groups.mjs`: add the script name (without `src/` or `.js`) to the right `runtimeEntryGroups` entry. A classic script under `src/` that is not listed there is not bundled, so it never runs, and no check catches that.
+- `src/app-scripts.js`: the loader. `npm run build:runtime` rewrites only its bundle cache tokens; the bundle paths, entry aliases and loader code are maintained by hand. A new bundle needs the same key in `runtimeEntryGroups`, `runtimeBundleFiles` and `BUNDLE_ENTRIES`, and usually an `entryAliases` entry. `build:runtime` and `check:runtime-bundles` fail with `Runtime bundle lists disagree` and name the list that is missing a key; `entryAliases` is not checked.
+
+Two files ship unbundled: `src/app-scripts.js` itself and `src/field-guide-worker.js`, which `tools/build_pages_dist.mjs` copies as-is. The worker is started by URL from `src/field-guide-runtime.js`; `npm run build:runtime` rewrites that URL's `?v=` token from the worker's content hash, and `check:runtime-bundles` fails if it is stale. Any other unbundled file would need its own entry in `build_pages_dist.mjs` and its own cache token.
 
 Rules:
 
 - Put dependencies before consumers.
 - Export a single `window.FoodAnimals...` object when practical.
 - Keep data modules before `src/game.js`.
-- Run `npm run update:script-versions` after changing browser-loaded scripts.
+- Keep each file a self-contained IIFE with no `import`/`export`; the build concatenates files and only minifies them.
+- After changing browser-loaded scripts, run `npm run build:runtime` and then `npm run update:script-versions`. Skipping the build leaves `dist/` stale, and `npm run check` fails at `check:runtime-bundles`.
 - Run `npm run check:syntax` and `npm run check:assets`.
 
 ## Validation Checklist

@@ -110,6 +110,46 @@
     return `${event.kind || event.type || "Event"} ${target ? targetName : ""}`.trim();
   }
 
+  function emptyFlow() {
+    return { damageDealt: 0, damageTaken: 0, statusDamage: 0, healing: 0, shielding: 0, kos: 0, losses: 0 };
+  }
+
+  // Adds one event to the ally-perspective flow totals. Sides come from ledger.units, the same
+  // source combat-ledger-runtime uses when it has to recount frames from retained events.
+  function addEventToFlow(flow, ledger, entry) {
+    const sourceSide = entry.sourceUid != null ? ledger.units[entry.sourceUid]?.side || null : null;
+    const targetSide = entry.targetUid != null ? ledger.units[entry.targetUid]?.side || null : null;
+    if (entry.type === "damage") {
+      if (sourceSide === "ally") {
+        flow.damageDealt += entry.amount || 0;
+        if (entry.kind === "status") flow.statusDamage += entry.amount || 0;
+      }
+      if (targetSide === "ally") flow.damageTaken += entry.amount || 0;
+    } else if (entry.type === "support" && targetSide === "ally") {
+      if (entry.kind === "heal") flow.healing += entry.amount || 0;
+      else flow.shielding += entry.amount || 0;
+    } else if (entry.type === "ko") {
+      if (sourceSide === "ally") flow.kos += 1;
+      if (targetSide === "ally") flow.losses += 1;
+    }
+  }
+
+  // Frames own the events in (previous frame t, frame t]. Events at or before the newest frame's
+  // time belong to the earliest frame with that time; later events wait for the next frame.
+  // Totals are kept on the frame so replay stays exact after old events are trimmed.
+  function recordEventFlow(ledger, entry) {
+    const frames = ledger.frames || [];
+    let index = frames.length - 1;
+    if (index >= 0 && entry.t <= frames[index].t) {
+      while (index > 0 && entry.t <= frames[index - 1].t) index--;
+      if (!frames[index].allyFlow) frames[index].allyFlow = emptyFlow();
+      addEventToFlow(frames[index].allyFlow, ledger, entry);
+      return;
+    }
+    ledger.pendingFlow = ledger.pendingFlow || emptyFlow();
+    addEventToFlow(ledger.pendingFlow, ledger, entry);
+  }
+
   function recordEvent(battle, event, options = {}) {
     const ledger = battle?.ledger;
     if (!ledger || !event) return null;
@@ -129,6 +169,7 @@
       text: event.text || "",
     };
     entry.text = eventText(ledger, entry);
+    recordEventFlow(ledger, entry);
     ledger.events.push(entry);
     if (options.maxEvents && ledger.events.length > options.maxEvents) ledger.events.shift();
     return entry;
@@ -165,7 +206,9 @@
       reason: options.reason || "tick",
       allies: (battle.allies || []).map((unit) => snapshotUnit(unit, options)),
       enemies: (battle.enemies || []).map((unit) => snapshotUnit(unit, options)),
+      allyFlow: ledger.pendingFlow || emptyFlow(),
     };
+    ledger.pendingFlow = null;
     ledger.frames.push(frame);
     if (options.maxFrames && ledger.frames.length > options.maxFrames) {
       ledger.frames.shift();
@@ -270,6 +313,7 @@
       events: (ledger.events || []).map((event) => ({ ...event })),
       frames: (ledger.frames || []).map((frame) => ({
         ...frame,
+        allyFlow: frame.allyFlow ? { ...frame.allyFlow } : undefined,
         allies: frame.allies.map((unit) => ({ ...unit })),
         enemies: frame.enemies.map((unit) => ({ ...unit })),
       })),
