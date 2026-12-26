@@ -2,7 +2,18 @@
 
 A browser-playable food-animal auto-battler prototype with a cozy food-market surface and a horror/future-war reality layer underneath it.
 
+**[Play in the browser](https://willtran87.github.io/project-animal-food-fight/)**
+
 The current build is a static HTML/CSS/JavaScript project. The default route opens the start menu, then keeps `/` stable while the campaign shell flows into the opening VN, tutorial, and cozy level 1. Direct local test pages live under `local-test-pages/`.
+
+## Screenshots
+
+![Harvest Friends start menu with sunset picnic backdrop and food-animal mascots](docs/screenshots/title.jpg)
+
+| Prep & Shop | Live Battle |
+| :---: | :---: |
+| ![3x3 auto-battler board, shop cards, drink rails, and Team Intel panel in the Rainy Fish Market](docs/screenshots/shop.jpg) | ![Course 10 Banana Split Giraffe boss battle on the Sunny Breakfast Patio](docs/screenshots/battle.jpg) |
+| *Drafting units, drinks, and traits on the 3×3 board* | *Course 10 boss fight against the Banana Split Giraffe* |
 
 ## Entry Points
 
