@@ -11,8 +11,11 @@
   const CHROMA_WORKER_TIMEOUT_MS = 6000;
   const CHROMA_IMAGE_TIMEOUT_MS = 10000;
   const chromaWorkerRequests = new Map();
+  const chromaWorkerQueue = [];
   let chromaWorker = null;
+  let chromaWorkerBusy = false;
   let chromaWorkerRequestId = 0;
+  let chromaGeneration = 0;
 
   function displayName(theme) {
     return theme === "horror" ? "Specifications" : "Field Guide";
@@ -68,7 +71,7 @@
   }
 
   function zoomView(view, rect, deltaY, clientX, clientY, config = DEFAULTS) {
-    if (!rect) return { changed: false, view };
+    if (!rect || !Number.isFinite(deltaY) || deltaY === 0) return { changed: false, view };
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
       return { changed: false, view };
     }
@@ -159,7 +162,7 @@
       return null;
     }
     try {
-      const workerUrl = new URL("src/field-guide-worker.js?v=h-39744e37cb12", document.baseURI || window.location.href);
+      const workerUrl = new URL("src/field-guide-worker.js?v=h-41f837c2e48c", document.baseURI || window.location.href);
       chromaWorker = new Worker(workerUrl, { name: "field-guide-chroma" });
     } catch {
       chromaWorker = null;
@@ -169,9 +172,11 @@
       const request = chromaWorkerRequests.get(event.data?.id);
       if (!request) return;
       chromaWorkerRequests.delete(event.data.id);
+      chromaWorkerBusy = false;
       window.clearTimeout(request.timeoutId);
       if (event.data.error || !event.data.blob) request.reject(new Error(event.data.error || "Chroma worker failed"));
       else request.resolve(event.data.blob);
+      pumpChromaWorkerQueue();
     };
     chromaWorker.onerror = (event) => {
       event.preventDefault?.();
@@ -181,8 +186,10 @@
   }
 
   function stopChromaWorker(error) {
+    if (!chromaWorker && chromaWorkerRequests.size === 0 && chromaWorkerQueue.length === 0) return;
     const worker = chromaWorker;
     chromaWorker = null;
+    chromaWorkerBusy = false;
     worker?.terminate();
     const requests = [...chromaWorkerRequests.values()];
     chromaWorkerRequests.clear();
@@ -190,26 +197,67 @@
       window.clearTimeout(request.timeoutId);
       request.reject(error);
     });
+    const queued = chromaWorkerQueue.splice(0, chromaWorkerQueue.length);
+    queued.forEach((job) => {
+      job.bitmap?.close?.();
+      job.reject(error);
+    });
   }
 
-  async function chromaBlobFromWorker(image) {
-    const worker = ensureChromaWorker();
-    if (!worker) return null;
-    const bitmap = await createImageBitmap(image);
-    const id = ++chromaWorkerRequestId;
-    return new Promise((resolve, reject) => {
+  function pumpChromaWorkerQueue() {
+    while (!chromaWorkerBusy && chromaWorkerQueue.length > 0) {
+      const job = chromaWorkerQueue.shift();
+      if (job.isCancelled()) {
+        job.bitmap?.close?.();
+        job.reject(Object.assign(new Error("Field guide chroma cancelled"), { cancelled: true }));
+        continue;
+      }
+      const worker = ensureChromaWorker();
+      if (!worker) {
+        job.bitmap?.close?.();
+        job.resolve(null);
+        continue;
+      }
+      const id = ++chromaWorkerRequestId;
+      chromaWorkerBusy = true;
       const timeoutId = window.setTimeout(() => {
-        stopChromaWorker(new Error("Chroma worker timed out"));
+        const timeoutError = Object.assign(new Error("Chroma worker timed out"), { timedOut: true });
+        if (chromaWorker === worker) {
+          stopChromaWorker(timeoutError);
+        } else if (chromaWorkerRequests.delete(id)) {
+          chromaWorkerBusy = false;
+          job.reject(timeoutError);
+          pumpChromaWorkerQueue();
+        }
       }, CHROMA_WORKER_TIMEOUT_MS);
-      chromaWorkerRequests.set(id, { resolve, reject, timeoutId });
+      chromaWorkerRequests.set(id, { resolve: job.resolve, reject: job.reject, timeoutId });
       try {
-        worker.postMessage({ id, bitmap }, [bitmap]);
+        worker.postMessage({ id, bitmap: job.bitmap }, [job.bitmap]);
       } catch (error) {
         chromaWorkerRequests.delete(id);
+        chromaWorkerBusy = false;
         window.clearTimeout(timeoutId);
-        bitmap.close?.();
-        reject(error);
+        job.bitmap?.close?.();
+        job.reject(error);
       }
+    }
+  }
+
+  async function chromaBlobFromWorker(image, isCancelled = () => false) {
+    if (typeof Worker !== "function" || typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") {
+      return null;
+    }
+    if (isCancelled()) {
+      throw Object.assign(new Error("Field guide chroma cancelled"), { cancelled: true });
+    }
+    const bitmap = await createImageBitmap(image);
+    if (isCancelled()) {
+      bitmap.close?.();
+      throw Object.assign(new Error("Field guide chroma cancelled"), { cancelled: true });
+    }
+    return new Promise((resolve, reject) => {
+      chromaWorkerQueue.push({ bitmap, isCancelled, resolve, reject });
+      pumpChromaWorkerQueue();
     });
   }
 
@@ -261,7 +309,10 @@
   }
 
   function clearResolvedImageCache(cache) {
-    if (!cache) return;
+    chromaGeneration += 1;
+    const cancelError = Object.assign(new Error("Field guide cache cleared"), { cancelled: true });
+    stopChromaWorker(cancelError);
+    if (!cache || cache.size === 0) return;
     const cachedValues = [...cache.values()];
     cache.clear();
     cachedValues.forEach((cached) => {
@@ -275,33 +326,61 @@
 
   function resolveImageSrc(page, cache) {
     if (!page?.chromaKey) return Promise.resolve(page?.src || "");
-    if (cache.has(page.src)) return cache.get(page.src);
+    if (cache.has(page.src)) {
+      const existing = cache.get(page.src);
+      cache.delete(page.src);
+      cache.set(page.src, existing);
+      return existing;
+    }
     while (cache.size >= CHROMA_CACHE_LIMIT) evictOldestChromaEntry(cache);
-    const keyedImagePromise = new Promise((resolve) => {
+    const generation = chromaGeneration;
+    let keyedImagePromise = null;
+    keyedImagePromise = new Promise((resolve) => {
       let settled = false;
-      const img = new Image();
-      const finish = (src = page.src) => {
+      const isCancelled = () => settled || generation !== chromaGeneration || cache.get(page.src) !== keyedImagePromise;
+      const finish = (src = page.src, keyed = false) => {
         if (settled) return;
         settled = true;
         window.clearTimeout(loadTimeoutId);
         img.onload = null;
         img.onerror = null;
+        if (!keyed && cache.get(page.src) === keyedImagePromise) {
+          cache.delete(page.src);
+        }
         resolve(src || page.src);
       };
-      const loadTimeoutId = window.setTimeout(() => finish(page.src), CHROMA_IMAGE_TIMEOUT_MS);
+      const img = new Image();
+      const loadTimeoutId = window.setTimeout(() => finish(page.src, false), CHROMA_IMAGE_TIMEOUT_MS);
       img.decoding = "async";
       img.onload = async () => {
         window.clearTimeout(loadTimeoutId);
+        if (isCancelled()) {
+          finish(page.src, false);
+          return;
+        }
         try {
-          const worker = ensureChromaWorker();
-          const blob = worker ? await chromaBlobFromWorker(img) : await chromaBlobOnMainThread(img);
-          if (!settled && blob) finish(URL.createObjectURL(blob));
-          else finish(page.src);
+          let blob = null;
+          let skipMainThreadFallback = false;
+          try {
+            blob = await chromaBlobFromWorker(img, isCancelled);
+          } catch (error) {
+            if (error?.cancelled || error?.timedOut) skipMainThreadFallback = true;
+            blob = null;
+          }
+          if (skipMainThreadFallback || isCancelled()) {
+            finish(page.src, false);
+            return;
+          }
+          if (!blob) {
+            blob = await chromaBlobOnMainThread(img);
+          }
+          if (!isCancelled() && blob) finish(URL.createObjectURL(blob), true);
+          else finish(page.src, false);
         } catch {
-          finish(page.src);
+          finish(page.src, false);
         }
       };
-      img.onerror = () => finish(page.src);
+      img.onerror = () => finish(page.src, false);
       img.src = page.src;
     });
     cache.set(page.src, keyedImagePromise);

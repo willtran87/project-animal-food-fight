@@ -4,19 +4,34 @@ import path from "node:path";
 import { runtimeEntryGroups } from "./runtime-entry-groups.mjs";
 import { baseUrl, ensureServer, loadPlaywright, repoRoot } from "./visual-check-helpers.mjs";
 
-const server = await ensureServer();
-const browser = await loadPlaywright().chromium.launch({ headless: true });
-let source = runtimeEntryGroups.game.map((name) => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join("\n");
-source = source.replace("const visible = (top, bottom) => bottom >= viewport.y && top <= viewport.y + viewport.h;",
-  "const visible = (top, bottom) => window.__cacheTest.disableCulling || (bottom >= viewport.y && top <= viewport.y + viewport.h);");
-source = source.replace("window.__foodAnimals = {", `window.__cacheTest = {
+function assertReplace(text, target, replacement, label) {
+  const occurrences = text.split(target).length - 1;
+  assert.equal(occurrences, 1, `Expected 1 match for ${label} anchor in game source, found ${occurrences}`);
+  return text.replace(target, replacement);
+}
+
+let source = runtimeEntryGroups.game.map((name) => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join(";\n");
+source = assertReplace(
+  source,
+  "const visible = (top, bottom) => bottom >= viewport.y && top <= viewport.y + viewport.h;",
+  "const visible = (top, bottom) => window.__cacheTest.disableCulling || (bottom >= viewport.y && top <= viewport.y + viewport.h);",
+  "Team Intel visibility culling",
+);
+source = assertReplace(
+  source,
+  "window.__foodAnimals = {",
+  `window.__cacheTest = {
   drawFrame, traitInfo, projectedTeamStats, computeProjectedTeamStats, drawArenaBattlePanel, drawArenaBattlePanelArtwork,
   drawTeamIntelContents, teamIntelView, invalidateRenderSurfaces, getRuntimeSprite, getItemSprite, warmAlphaMetrics,
   traitCache: themedTraitCache, outlines: horrorOutlineCache, runtimeSpriteMetricsCache, itemSpriteMetricsCache,
   withCanvasContext, disableCulling: false,
   arenaKey: () => arenaPanelKey, arenaCanvas: arenaPanelCanvas,
   clearText: () => { textMeasureCache.clear(); wrappedTextCache.clear(); },
-}; window.__foodAnimals = {`);
+}; window.__foodAnimals = {`,
+  "__foodAnimals test hook",
+);
+const server = await ensureServer();
+const browser = await loadPlaywright().chromium.launch({ headless: true });
 const output = path.join(repoRoot, "output/render-caches");
 fs.mkdirSync(output, { recursive: true });
 const errors = [];

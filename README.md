@@ -74,7 +74,7 @@ http://127.0.0.1:8173/local-test-pages/conversation-horror.html
 
 ## Current Game Shape
 
-- 3x3 board, 8-slot shop, 8-slot unit bench, 5 drink rails, and 8 item bench/storage slots.
+- 3x3 board, 8-slot shop, 8-slot unit bench, 6 drink rails (3 rows + 3 columns), and 8 item bench/storage slots.
 - 43 food-animal lines, each with cozy runtime sprites and horror/war-machine runtime overrides.
 - 83 item/drink/topping entries, with three-tier item/drink evolution art where supported.
 - Four unit tiers through 3-copy merging; toppings/drinks merge to level 3.
@@ -107,7 +107,7 @@ http://127.0.0.1:8173/local-test-pages/conversation-horror.html
 - `tools/runtime-entry-groups.mjs`
   - Source of truth for which `src/` scripts go into the `startMenu`, `openingVn`, and `game` bundles, and in what order. Keep dependency scripts before consumers.
 - `src/app-scripts.js`
-  - Hand-maintained static loader that picks a `dist/*.bundle.js` entry. `npm run build:runtime` rewrites only its content-hash cache tokens (and the field-guide worker's `?v=` token in `src/field-guide-runtime.js`); after browser-loaded script edits run `npm run build:runtime`, then `npm run update:script-versions`.
+  - Hand-maintained static loader that picks a `dist/*.bundle.js` entry. `npm run build:runtime` rebuilds the bundles, rewrites cache tokens in `src/app-scripts.js` and `src/field-guide-runtime.js`, and refreshes script + stylesheet `?v=` hashes in the HTML entry pages.
 - `src/rng-runtime.js`
   - Seed normalization and deterministic random stream helpers used by the game route; `?seed=<value>` reproduces shop/enemy/combat random choices.
 - `src/dynamic-asset-manifest.js`
@@ -153,7 +153,7 @@ Syntax-check the JavaScript entry points:
 npm run check:syntax
 ```
 
-This runs `tools/check_syntax.mjs`, which discovers JavaScript modules in `src/` and `tools/` and runs `node --check` for each file.
+This runs `tools/check_syntax.mjs`, which syntax-checks JavaScript modules in `src/`, `tools/`, and `dist/`, inline `<script>` blocks across `index.html` and `local-test-pages/*.html`, and Python tool scripts under `tools/*.py`.
 
 Or check an individual file directly:
 
@@ -198,12 +198,13 @@ Generate a non-failing balance snapshot for shop rarity, roll costs, item prices
 npm run report:balance
 ```
 
-Rebuild the runtime bundles and refresh static script cache keys after changing browser-loaded scripts:
+Rebuild the runtime bundles and refresh static script/stylesheet cache keys after changing browser-loaded scripts or CSS:
 
 ```powershell
 npm run build:runtime
-npm run update:script-versions
 ```
+
+(`npm run build:runtime` automatically runs `update:script-versions` after building `dist/*.bundle.js`.)
 
 Run the full local safety suite:
 
@@ -224,6 +225,7 @@ Conversation/story preview targets:
 ```text
 http://127.0.0.1:8173/local-test-pages/conversation-level2.html
 http://127.0.0.1:8173/local-test-pages/conversation-level3.html
+http://127.0.0.1:8173/local-test-pages/conversation-level4.html
 http://127.0.0.1:8173/local-test-pages/conversation-level5.html
 http://127.0.0.1:8173/local-test-pages/conversation-level10.html
 http://127.0.0.1:8173/local-test-pages/conversation-level15.html

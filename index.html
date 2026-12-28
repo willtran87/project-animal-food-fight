@@ -8,7 +8,7 @@
     <link rel="preload" as="image" href="assets/start-menu/cozy-picnic-start-bg-v1.webp" />
     <link rel="preload" as="image" href="assets/start-menu/harvest-friends-title-v2.webp" />
     <link rel="preload" as="image" href="assets/start-menu/harvest-friends-mascot-cluster-v1.webp" />
-    <link rel="stylesheet" href="styles/start-menu.css?v=field-guide-panzoom-1-campaign-flow-1-root-frame-2-no-lr-mask-1-hidden-action-1-final-reboot-static-2-menu-theme-options-1-postgame-horror-lock-1-horror-spec-mascot-hide-1-run-mode-select-6-menu-enter-motion-2" />
+    <link rel="stylesheet" href="styles/start-menu.css?v=h-2d956a4f28aa" />
     <style>
       body[data-campaign-screen="opening"][data-campaign-frame-ready="true"] .start-menu,
       body[data-campaign-screen="game"][data-campaign-frame-ready="true"] .start-menu {
@@ -62,24 +62,24 @@
         opacity: 1;
         transform: scale(1);
         filter: none;
-        animation: root-table-handoff-wait 1200ms ease-in-out both;
+        animation: root-table-handoff-wait 1200ms ease-in-out infinite both;
       }
 
       body[data-campaign-shell="root"] .start-transition.is-entering-run::before {
         opacity: 1;
-        animation: root-table-warmth-wait 1200ms ease-in-out both;
+        animation: root-table-warmth-wait 1200ms ease-in-out infinite both;
       }
 
       body[data-campaign-shell="root"] .start-transition.is-entering-run::after {
         opacity: 0.72;
         transform: scale(1);
-        animation: root-table-bloom-wait 1200ms ease-in-out both;
+        animation: root-table-bloom-wait 1200ms ease-in-out infinite both;
       }
 
       body[data-campaign-shell="root"] .start-transition.is-entering-run .start-transition-card {
         opacity: 1;
         transform: translateY(0) scale(1);
-        animation: root-table-message-wait 1200ms ease-in-out both;
+        animation: root-table-message-wait 1200ms ease-in-out infinite both;
       }
 
       body[data-campaign-shell="root"][data-campaign-frame-ready="true"] .start-transition.is-entering-run {
@@ -217,7 +217,8 @@
       @media (prefers-reduced-motion: reduce) {
         body[data-campaign-screen="opening"][data-campaign-frame-ready="true"] .start-menu,
         body[data-campaign-screen="game"][data-campaign-frame-ready="true"] .start-menu,
-        .campaign-frame {
+        .campaign-frame,
+        body[data-campaign-frame-ready="true"] .campaign-frame {
           transition: none;
           transform: none;
           filter: none;
@@ -226,7 +227,11 @@
         body[data-campaign-shell="root"] .start-transition.is-entering-run,
         body[data-campaign-shell="root"] .start-transition.is-entering-run::before,
         body[data-campaign-shell="root"] .start-transition.is-entering-run::after,
-        body[data-campaign-shell="root"] .start-transition.is-entering-run .start-transition-card {
+        body[data-campaign-shell="root"] .start-transition.is-entering-run .start-transition-card,
+        body[data-campaign-shell="root"][data-campaign-frame-ready="true"] .start-transition.is-entering-run,
+        body[data-campaign-shell="root"][data-campaign-frame-ready="true"] .start-transition.is-entering-run::before,
+        body[data-campaign-shell="root"][data-campaign-frame-ready="true"] .start-transition.is-entering-run::after,
+        body[data-campaign-shell="root"][data-campaign-frame-ready="true"] .start-transition.is-entering-run .start-transition-card {
           animation: none;
         }
       }
@@ -336,7 +341,7 @@
         </aside>
       </section>
 
-      <section class="field-guide" aria-label="Food Animal Field Guide" hidden>
+      <section class="field-guide" role="dialog" aria-modal="true" aria-label="Food Animal Field Guide" hidden>
         <div class="field-guide-shell">
           <header class="field-guide-header">
             <button class="field-guide-icon-button" type="button" data-guide-action="close" aria-label="Close field guide">
@@ -393,6 +398,6 @@
     <iframe class="campaign-frame" title="Harvest Friends campaign" hidden></iframe>
     <div class="menu-reboot-static-overlay" aria-hidden="true" hidden></div>
     <div class="menu-load-transition-overlay" aria-hidden="true" hidden></div>
-    <script src="src/app-scripts.js?v=h-768a7ed6aff8" data-entry="start-menu"></script>
+    <script src="src/app-scripts.js?v=h-8b422d0e6e26" data-entry="start-menu"></script>
   </body>
 </html>

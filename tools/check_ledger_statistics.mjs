@@ -178,4 +178,37 @@ trimmedSummary.frames.forEach((_, index) => {
   assert.deepEqual(fromCapture, plain(api.frameTeamStats(legacy, index)), `Frame ${index} totals must survive event trimming`);
 });
 assert.ok(api.frameTeamStats(trimmedSummary, 1).damageDealt > 0, "Early frames keep their damage after trimming");
+
+// Self-damage (e.g. Molten Cheese self-burn) must count as damageTaken/losses, never team damageDealt or KOs.
+const selfBurnBattle = {
+  elapsed: 1,
+  allies: [ally],
+  enemies: [enemy],
+  ledger: capture.createLedger([ally], [enemy]),
+};
+capture.captureFrame(selfBurnBattle, { reason: "start", statusList: () => [] });
+selfBurnBattle.elapsed = 1.5;
+capture.recordDamage(selfBurnBattle, ally, ally, 12, 0, { status: true });
+capture.recordKo(selfBurnBattle, ally, ally);
+capture.captureFrame(selfBurnBattle, { reason: "ko", statusList: () => [] });
+const selfBurnSummary = capture.summarize(selfBurnBattle, { won: false, heartDamage: 1 });
+assert.equal(selfBurnSummary.ally.damageDealt, 0, "self-damage must not credit ally damageDealt");
+assert.equal(selfBurnSummary.ally.statusDamageDealt, 0, "self-burn must not credit ally statusDamageDealt");
+assert.equal(selfBurnSummary.ally.damageTaken, 12, "self-damage must still count as damageTaken");
+assert.equal(selfBurnSummary.ally.kos, 0, "self-KO must not credit ally KOs");
+const selfBurnFrame = plain(api.frameTeamStats(selfBurnSummary, 1));
+const selfBurnLegacy = plain(api.frameTeamStats({ ...selfBurnSummary, frames: selfBurnSummary.frames.map(({ allyFlow, ...f }) => f) }, 1));
+assert.equal(selfBurnFrame.damageDealt, 0);
+assert.equal(selfBurnFrame.statusDamage, 0);
+assert.equal(selfBurnFrame.damageTaken, 12);
+assert.equal(selfBurnFrame.kos, 0);
+assert.equal(selfBurnFrame.losses, 1);
+assert.deepEqual(selfBurnFrame, selfBurnLegacy, "capture and legacy frame recounts must agree on self-damage");
+
+// Omitting event-type filter definitions must preserve toggled-off filters instead of resetting all to true.
+const preservedFilters = api.normalizeEventTypeFilters({ damage: false, support: true, ko: true, control: false });
+assert.equal(preservedFilters.damage, false, "normalizeEventTypeFilters without definitions must keep disabled damage filter");
+assert.equal(preservedFilters.control, false, "normalizeEventTypeFilters without definitions must keep disabled control filter");
+assert.equal(preservedFilters.support, true);
+
 console.log("Ledger statistics passed: retained and legacy totals, capture-time frame totals under trimming, unrounded rates, big moments, event-frame mapping, unit formats, and read-only inputs.");

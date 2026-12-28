@@ -373,8 +373,14 @@ try {
         assert.equal(before.gold, record.snapshot.state.gold, "resume must not repeat victory income");
         assert.equal(before.rngCalls, record.snapshot.state.rngCalls, "ending recovery must not generate another opponent");
         if (checkpoint === "handoff") {
-          await canvas.evaluate(() => window.advanceTime(3000));
+          await canvas.evaluate(() => window.advanceTime(2500));
           assert.equal(await canvas.evaluate(() => window.__foodAnimals.state.activeStory?.id), "level20FinalTabs");
+          assert.equal(
+            await frame.locator("#mobile-story-ui").isHidden(),
+            true,
+            "mobile story UI must stay hidden while finalTabsStoryTransition fades out",
+          );
+          await canvas.evaluate(() => window.advanceTime(1200));
           await frame.locator('[data-mobile-story-action="advance"]').click();
           assert.equal(await canvas.evaluate(() => window.__foodAnimals.state.activeStory.index), 1);
         } else if (checkpoint === "dialogue") {
@@ -860,6 +866,753 @@ try {
       });
       await context.close();
       assert.deepEqual(audio, { music: true, sfx: true }, `${action} must activate audio`);
+    }
+  });
+
+  await check("fast burners tick burn damage, decoys stand in front and intercept, dead units stay dead, and 4x speed matches 1x", async () => {
+    const { page, context } = await openGame({ route: "?seed=phase1-combat-check" });
+    try {
+      const combat = await page.evaluate(() => {
+        const g = window.__foodAnimals;
+        const s = g.state;
+        // 1) Fast burner (pepper_prawn speed 0.84s < 1.0s) still ticks burn damage.
+        s.board.fill(null);
+        s.board[5] = g.makeUnit("pepper_prawn", 1);
+        g.startBattle();
+        s.phaseTransition = null;
+        const burnBattle = s.battle;
+        s.battleSpeedIndex = 1;
+        burnBattle.enemyDrinks = [];
+        burnBattle.enemies = burnBattle.enemies.slice(0, 1);
+        const burner = burnBattle.allies[0];
+        burner.maxHp = 5000; burner.hp = 5000;
+        const dummy = burnBattle.enemies[0];
+        dummy.ability = "basic"; dummy.traits = [];
+        dummy.maxHp = 5000; dummy.hp = 5000; dummy.shield = 0; dummy.atk = 0; dummy.cooldown = 999; dummy.item = null;
+        window.advanceTime(3500);
+        const burnStatusEvents = burnBattle.ledger.events.filter((event) => event.kind === "status" && event.targetUid === dummy.uid);
+
+        // 2) Decoy stands in front of owner and absorbs hits before owner takes damage.
+        s.phase = "prep"; s.battle = null; s.board.fill(null);
+        s.board[5] = g.makeUnit("gingerbread_golem", 1);
+        g.startBattle();
+        s.phaseTransition = null;
+        const decoyBattle = s.battle;
+        const golem = decoyBattle.allies.find((u) => u.typeId === "gingerbread_golem" && !u.decoySourceUid);
+        const decoy = decoyBattle.allies.find((u) => u.decoySourceUid === golem.uid);
+        decoyBattle.enemies = decoyBattle.enemies.slice(0, 1);
+        const enemy = decoyBattle.enemies[0];
+        enemy.col = 2; enemy.row = 1; enemy.atk = 15; enemy.cooldown = 0.01; enemy.hp = 1000; enemy.maxHp = 1000;
+        golem.cooldown = 999;
+        const ownerHpBefore = golem.hp;
+        const decoyHpBefore = decoy.hp;
+        window.advanceTime(250);
+        const decoyOutcome = {
+          decoyInFront: decoy.x > golem.x,
+          ownerUntouched: golem.hp === ownerHpBefore,
+          decoyHit: decoy.hp < decoyHpBefore || decoy.dead,
+        };
+
+        // 3) Dead attacker killed by thorns does not resurrect via lifesteal or gain taunt/shield.
+        s.phase = "prep"; s.battle = null; s.board.fill(null);
+        const attacker = g.makeUnit("waffle_walrus", 1);
+        attacker.item = g.makeItem("avocado_fan", 1);
+        s.board[5] = attacker;
+        g.startBattle();
+        s.phaseTransition = null;
+        const thornBattle = s.battle;
+        const bAttacker = thornBattle.allies[0];
+        bAttacker.ability = "taunt_guard";
+        bAttacker.hp = 1; bAttacker.shield = 0; bAttacker.cooldown = 0.01;
+        thornBattle.enemies = thornBattle.enemies.slice(0, 1);
+        const thornTarget = thornBattle.enemies[0];
+        thornTarget.ability = "thorns"; thornTarget.hp = 500; thornTarget.maxHp = 500; thornTarget.cooldown = 999; thornTarget.shield = 0;
+        window.advanceTime(100);
+        const deadAttackerCheck = {
+          dead: bAttacker.dead,
+          hp: bAttacker.hp,
+          shield: bAttacker.shield,
+          taunt: Boolean(bAttacker.taunt),
+        };
+
+        // 4) Back-row decoy crumble hits enemy frontliners (col=2), not enemy backliners (col=0).
+        s.phase = "prep"; s.battle = null; s.board.fill(null);
+        s.board[0] = g.makeUnit("gingerbread_golem", 1);
+        g.startBattle();
+        s.phaseTransition = null;
+        const crumbleBattle = s.battle;
+        const backDecoy = crumbleBattle.allies.find((u) => u.decoySourceUid);
+        const frontEnemy = g.makeUnit("toast_tortoise", 1);
+        const backEnemy = g.makeUnit("toast_tortoise", 1);
+        frontEnemy.side = "enemy"; frontEnemy.col = 2; frontEnemy.row = 0; frontEnemy.hp = 200; frontEnemy.maxHp = 200; frontEnemy.cooldown = 999; frontEnemy.shield = 0;
+        backEnemy.side = "enemy"; backEnemy.col = 0; backEnemy.row = 0; backEnemy.hp = 200; backEnemy.maxHp = 200; backEnemy.cooldown = 999; backEnemy.shield = 0;
+        crumbleBattle.enemies = [frontEnemy, backEnemy];
+        crumbleBattle.allies.forEach((u) => { u.cooldown = 999; });
+        backDecoy.hp = 1;
+        frontEnemy.cooldown = 0.01; frontEnemy.atk = 50;
+        window.advanceTime(100);
+        const crumbleCheck = {
+          frontDamaged: frontEnemy.hp < 200,
+          backUntouched: backEnemy.hp === 200,
+        };
+
+        return { burnStatusCount: burnStatusEvents.length, decoyOutcome, deadAttackerCheck, crumbleCheck };
+      });
+      assert.ok(combat.burnStatusCount >= 2, `fast burner must tick burn multiple times (got ${combat.burnStatusCount})`);
+      assert.deepEqual(combat.decoyOutcome, { decoyInFront: true, ownerUntouched: true, decoyHit: true });
+      assert.deepEqual(combat.deadAttackerCheck, { dead: true, hp: 0, shield: 0, taunt: false });
+      assert.deepEqual(combat.crumbleCheck, { frontDamaged: true, backUntouched: true });
+    } finally {
+      await context.close();
+    }
+
+    // 5) 1x and 4x battle speeds simulate identically via fixed-step sub-stepping.
+    const speedOutcomes = [];
+    for (const speedIndex of [1, 3]) {
+      const { page, context } = await openGame({ route: "?seed=speed-parity-seed" });
+      try {
+        speedOutcomes.push(await page.evaluate((speedIndex) => {
+          const g = window.__foodAnimals;
+          const s = g.state;
+          s.board.fill(null);
+          s.board[5] = g.makeUnit("churro_cheetah", 2);
+          s.board[4] = g.makeUnit("pepper_prawn", 2);
+          s.board[2] = g.makeUnit("toast_tortoise", 2);
+          g.startBattle();
+          s.phaseTransition = null;
+          s.battleSpeedIndex = speedIndex;
+          const steps = speedIndex === 3 ? 250 : 1000;
+          for (let i = 0; i < steps && s.phase === "battle"; i += 1) window.advanceTime(16);
+          return {
+            phase: s.phase,
+            result: s.lastCombatLedger?.result || s.battle?.result || null,
+            allyHp: (s.postCombatBattle || s.battle)?.allies.map((u) => u.hp) || [],
+            enemyHp: (s.postCombatBattle || s.battle)?.enemies.map((u) => u.hp) || [],
+          };
+        }, speedIndex));
+      } finally {
+        await context.close();
+      }
+    }
+    assert.deepEqual(speedOutcomes[1], speedOutcomes[0], "4x battle speed must match 1x outcomes");
+  });
+
+  await check("battle exit pauses combat, never leaks normalMenuReturn into save, and preserves battle-interrupt prep state", async () => {
+    const { page, context } = await openGame();
+    try {
+      const snapshotCheck = await page.evaluate((key) => {
+        const g = window.__foodAnimals;
+        const s = g.state;
+        s.board.fill(null);
+        s.board[0] = g.makeUnit("taco_tiger", 1);
+        s.hearts = 1;
+        s.freeRolls = 2;
+        s.rollsThisRound = 3;
+        s.arenaHoldNotice = { arenaId: s.arenaId, arenaShort: "Hold" };
+        g.startBattle();
+        s.phaseTransition = null;
+        const battleElapsedBeforeExit = s.battle.elapsed;
+        s.battle.allies.forEach((u) => { u.hp = 1; u.shield = 0; });
+        s.battle.enemies.forEach((u) => { u.atk = 999; u.cooldown = 0.01; });
+        g.openOptionsMenu();
+        s.optionsMenu.selected = "exit";
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        window.advanceTime(1000);
+        window.dispatchEvent(new Event("pagehide"));
+        const saved = JSON.parse(localStorage.getItem(key));
+        return {
+          elapsedAdvanced: s.battle ? s.battle.elapsed - battleElapsedBeforeExit : -1,
+          phase: s.phase,
+          runConcluded: s.runConcluded,
+          savedTransition: saved?.snapshot?.state?.shopReturnStaticTransition || null,
+          savedFreeRolls: saved?.snapshot?.state?.freeRolls,
+          savedRollsThisRound: saved?.snapshot?.state?.rollsThisRound,
+          savedHoldNotice: saved?.snapshot?.state?.arenaHoldNotice,
+          record: saved,
+        };
+      }, storageKey);
+      assert.equal(snapshotCheck.elapsedAdvanced, 0, "combat must stay paused behind the menu-exit curtain");
+      assert.equal(snapshotCheck.phase, "battle");
+      assert.equal(snapshotCheck.runConcluded, false, "battle must not conclude and delete the save behind the exit curtain");
+      assert.equal(snapshotCheck.savedTransition, null, "normalMenuReturn transition must never be saved");
+      assert.equal(snapshotCheck.savedFreeRolls, 2, "battle-interrupt save must preserve unused freeRolls");
+      assert.equal(snapshotCheck.savedRollsThisRound, 3, "battle-interrupt save must preserve escalated rollsThisRound");
+      assert.deepEqual(snapshotCheck.savedHoldNotice, { arenaId: snapshotCheck.record.snapshot.state.arenaId, arenaShort: "Hold" });
+      // Also verify legacy save containing normalMenuReturn recovers without bouncing back to menu.
+      const legacyRecord = structuredClone(snapshotCheck.record);
+      legacyRecord.snapshot.state.shopReturnStaticTransition = { source: "normalMenuReturn", elapsed: 0, duration: 1.9, switchAt: 1.37, screenChanged: false };
+      const restored = await openGame({ record: legacyRecord });
+      try {
+        await restored.page.evaluate(() => window.advanceTime(3000));
+        assert.equal(await restored.page.evaluate(() => window.__foodAnimals.state.shopReturnStaticTransition), null);
+        assert.equal(await restored.page.evaluate(() => window.__foodAnimals.state.freeRolls), 2);
+        assert.equal(await restored.page.evaluate(() => window.__foodAnimals.state.rollsThisRound), 3);
+      } finally {
+        await restored.context.close();
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  await check("cancelling Run Mode keeps active save; harness routes, corrupt saves, right-click, and queued item merges stay safe", async () => {
+    // 1) Cancelling Run Mode selector on Start Menu must NOT erase active run.
+    const menuContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    const seedRecord = {
+      active: true,
+      route: "game.html",
+      theme: "cozy",
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      markerOnly: false,
+      snapshot: {
+        version: 1,
+        unitSeq: 5,
+        runSeed: "keep-me",
+        rngCalls: 1,
+        savedAt: new Date().toISOString(),
+        state: {
+          phase: "prep", runMode: "story", round: 3, gold: 88, hearts: 9, shopLevel: 2,
+          board: Array(9).fill(null), bench: Array(8).fill(null), itemBench: Array(8).fill(null), drinks: Array(6).fill(null),
+          shop: Array(8).fill(null), shopFrozen: Array(8).fill(false), shopSales: Array(8).fill(false), shopUnlocked: [true, true, true, true, false, false, false, false],
+          seenStoryMilestones: [],
+        },
+      },
+      summary: { round: 3, phase: "prep", hearts: 9, gold: 88, shopLevel: 2 },
+    };
+    await menuContext.addInitScript(({ key, record }) => {
+      localStorage.setItem(key, JSON.stringify(record));
+    }, { key: storageKey, record: seedRecord });
+    const menuPage = await menuContext.newPage();
+    menuPage.on("pageerror", (error) => browserErrors.push(error.message));
+    try {
+      await menuPage.goto(`${baseUrl}/`);
+      await menuPage.waitForFunction(() => Boolean(window.render_game_to_text));
+      await menuPage.locator('[data-action="start"]').click();
+      await menuPage.keyboard.press("Escape");
+      const menuAfterCancel = await menuPage.evaluate((key) => ({
+        stored: Boolean(localStorage.getItem(key)),
+        continueVisible: !document.querySelector('[data-action="continue"]').hidden,
+      }), storageKey);
+      assert.deepEqual(menuAfterCancel, { stored: true, continueVisible: true }, "cancelling Run Mode must keep active run");
+    } finally {
+      await menuContext.close();
+    }
+
+    // 2) Harness route (?smoke=basic) must not overwrite an existing active campaign save.
+    const harness = await openGame({ record: seedRecord, route: "?smoke=basic" });
+    try {
+      const preservedGold = await harness.page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.snapshot?.state?.gold, storageKey);
+      assert.equal(preservedGold, 88, "smoke route must not overwrite existing campaign save");
+    } finally {
+      await harness.context.close();
+    }
+
+    // 3) Corrupt / incompatible version save must fail gracefully without throwing.
+    const corrupt = await openGame({
+      record: { active: true, route: "game.html", snapshot: { version: 99, state: { phase: "prep", board: null } } },
+      route: "?continue=1",
+    });
+    try {
+      assert.equal(await corrupt.page.evaluate(() => window.__foodAnimals.state.phase), "prep");
+    } finally {
+      await corrupt.context.close();
+    }
+
+    // 4) Right-click does not strand canvas pointer, and queued item merge validates slots + blocks prep mutators.
+    const { page, context } = await openGame();
+    try {
+      const checks = await page.evaluate(() => {
+        const g = window.__foodAnimals;
+        const s = g.state;
+        const canvas = document.querySelector("#game");
+        const rect = canvas.getBoundingClientRect();
+        const rollX = rect.x + 800 / 1024 * rect.width;
+        const rollY = rect.y + 56 / 640 * rect.height;
+        const goldBeforeRightClick = s.gold;
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 42, pointerType: "mouse", button: 2, clientX: rollX, clientY: rollY, bubbles: true }));
+        // Notice: no pointerup (simulating browser context menu swallowing it); next primary pointer must still work.
+        s.bench.fill(null);
+        s.board.fill(null);
+        s.bench[0] = g.makeUnit("taco_tiger", 1);
+        const bx = rect.x + 70 / 1024 * rect.width;
+        const by = rect.y + 600 / 640 * rect.height;
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 43, pointerType: "touch", button: 0, clientX: bx, clientY: by, bubbles: true }));
+        const touchDragStarted = Boolean(s.drag);
+        window.dispatchEvent(new Event("blur"));
+        const clearedOnBlur = s.drag === null;
+
+        // Queued item merge must block prep mutators and reject stale slots at commit time.
+        s.itemBench.fill(null);
+        s.bench.fill(null);
+        for (let i = 0; i < 3; i += 1) s.itemBench[i] = g.makeItem("berry_fizz", 1);
+        s.activeStory = { id: "item-merge-guard", index: 0, beats: [{ speaker: "You", text: "Hold." }] };
+        g.resolveItemMerges();
+        const sellBlockedWhileQueued = !g.sellSelectedItem() && !g.moveUnitToOpenSlot("itemBench", 0, "itemBench", 3);
+        const goldBeforeTamper = s.gold;
+        // Simulate external slot tamper before commit.
+        s.itemBench[1] = g.makeItem("garden_spritz", 1);
+        g.advanceStoryConversation(true);
+        window.advanceTime(5000);
+        return {
+          goldUnchangedOnRightClick: s.gold === goldBeforeRightClick,
+          touchDragStarted,
+          clearedOnBlur,
+          sellBlockedWhileQueued,
+          tamperedItemPreserved: s.itemBench[1]?.id === "garden_spritz",
+          noFreeMergeGold: s.gold === goldBeforeTamper,
+        };
+      });
+      assert.deepEqual(checks, {
+        goldUnchangedOnRightClick: true,
+        touchDragStarted: true,
+        clearedOnBlur: true,
+        sellBlockedWhileQueued: true,
+        tamperedItemPreserved: true,
+        noFreeMergeGold: true,
+      });
+    } finally {
+      await context.close();
+    }
+  });
+
+  await check("Phase 2 gameplay/UX: Fox direct merge, projected stats, enemy toppings, full-storage rewards, board-first merge, Start Menu & Opening VN", async () => {
+    const { page, context } = await openGame({ route: "?seed=phase2-gameplay-check" });
+    try {
+      const gameplay = await page.evaluate(() => {
+        const g = window.__foodAnimals;
+        const s = g.state;
+
+        // 1) Tier 2 Fortune Cookie Fox direct shop merge succeeds with 1 owned + 1 shop copy.
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null); s.drinks.fill(null);
+        s.board[0] = g.makeUnit("fortune_cookie_fox", 2);
+        s.shop[0] = g.makeUnit("fortune_cookie_fox", 2);
+        s.gold = 300;
+        const foxMergeStarted = g.buyShopToSlot(0, "board", 0);
+        window.advanceTime(4000);
+        const foxTier = s.board[0]?.tier;
+
+        // 2) Projected Team Stats: no quadratic damageBonusPct double-count & drink passives apply.
+        s.board.fill(null); s.drinks.fill(null);
+        s.board[4] = g.makeUnit("toast_tortoise", 1);
+        const baseProj = JSON.parse(window.render_game_to_text_full()).teamStats.planning;
+        const baseAtk = s.board[4].atk;
+        s.bench[0] = g.makeItem("glass_candy", 3);
+        g.attachItemFromBench(0, "board", 4);
+        const toppedAtk = s.board[4].atk;
+        const toppedProj = JSON.parse(window.render_game_to_text_full()).teamStats.planning;
+        const dpsRatio = toppedProj.dps / baseProj.dps;
+        const atkRatio = toppedAtk / baseAtk;
+        const speedDrink = Object.values(window.FoodAnimalsItemData.ITEMS).find((item) => item.type === "drink" && item.drinkAttackSpeedPct > 0);
+        const hpDrink = Object.values(window.FoodAnimalsItemData.ITEMS).find((item) => item.type === "drink" && item.drinkMaxHpPct > 0);
+        s.drinks[1] = g.makeItem(speedDrink.id, 1); // row 1 covers board[4]
+        const withSpeedDrink = JSON.parse(window.render_game_to_text_full()).teamStats.planning;
+        s.drinks[4] = g.makeItem(hpDrink.id, 1); // col 1 covers board[4]
+        const withBothDrinks = JSON.parse(window.render_game_to_text_full()).teamStats.planning;
+
+        // 3) Story Mode enemies equip toppings once rounds progress (no longer starved to 0).
+        let enemyToppingTotal = 0;
+        for (let round = 6; round <= 14; round += 2) {
+          s.round = round;
+          s.enemyPreview = null;
+          const enemies = g.ensureEnemyPreview();
+          enemyToppingTotal += enemies.filter((u) => Boolean(u.item)).length;
+        }
+        s.round = 1; s.enemyPreview = null;
+
+        // 4) Full bench + full itemBench still generates 3 post-battle reward choices.
+        s.bench = s.bench.map(() => g.makeUnit("toast_tortoise", 1));
+        s.itemBench = s.itemBench.map((_, idx) => g.makeItem(idx < 4 ? "berry_fizz" : "sunny_side_egg", 1));
+        const fullStorageChoices = g.generateRewardChoices(true);
+
+        // 5) Auto-merge prioritizes board over bench and preserves equipped topping.
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null);
+        s.board[2] = g.makeUnit("toast_tortoise", 1);
+        s.board[2].item = g.makeItem("pickle_chip", 1);
+        s.board[5] = g.makeUnit("toast_tortoise", 1);
+        s.bench[0] = g.makeUnit("toast_tortoise", 1);
+        g.resolveMerges();
+        window.advanceTime(4000);
+        const boardMergeResult = {
+          onBoard: s.board[2]?.tier === 2,
+          keptTopping: s.board[2]?.item?.id === "pickle_chip",
+          benchCleared: s.bench[0] === null,
+        };
+
+        return {
+          foxMergeStarted,
+          foxTier,
+          noDoubleCount: Math.abs(dpsRatio - atkRatio) < 0.08,
+          drinkBoostedDps: withSpeedDrink.dps > toppedProj.dps,
+          drinkBoostedHp: withBothDrinks.hp > withSpeedDrink.hp,
+          enemyToppingTotal,
+          fullStorageChoiceCount: fullStorageChoices.length,
+          boardMergeResult,
+        };
+      });
+      assert.equal(gameplay.foxMergeStarted, true);
+      assert.equal(gameplay.foxTier, 3, "Tier 2 Fortune Fox direct merge must reach Tier 3");
+      assert.equal(gameplay.noDoubleCount, true, "projected DPS must not double-count damageBonusPct");
+      assert.equal(gameplay.drinkBoostedDps, true, "drink attack-speed passive must increase projected DPS");
+      assert.equal(gameplay.drinkBoostedHp, true, "drink max-HP passive must increase projected HP");
+      assert.ok(gameplay.enemyToppingTotal >= 3, `Story Mode enemies must equip toppings (got ${gameplay.enemyToppingTotal})`);
+      assert.equal(gameplay.fullStorageChoiceCount, 3, "full storage must still offer 3 reward choices");
+      assert.deepEqual(gameplay.boardMergeResult, { onBoard: true, keptTopping: true, benchCleared: true });
+    } finally {
+      await context.close();
+    }
+
+    // Start Menu theme music sync (M17) & iframe load error recovery + image restoration (H14).
+    const menuContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    await menuContext.addInitScript(() => {
+      localStorage.setItem("harvest-friends:horror-revealed:v1", "1");
+      localStorage.setItem("harvest-friends:horror-menu-unlocked:v1", "1");
+    });
+    const menuPage = await menuContext.newPage();
+    menuPage.on("pageerror", (error) => browserErrors.push(error.message));
+    try {
+      await menuPage.goto(`${baseUrl}/`);
+      await menuPage.waitForFunction(() => Boolean(window.setStartMenuTheme));
+      const musicTracks = await menuPage.evaluate(() => {
+        window.setStartMenuTheme("cozy");
+        const cozyTrack = JSON.parse(window.render_game_to_text()).settings.musicTrack;
+        window.setStartMenuTheme("horror");
+        const horrorTrack = JSON.parse(window.render_game_to_text()).settings.musicTrack;
+        return { cozyTrack, horrorTrack };
+      });
+      assert.equal(musicTracks.cozyTrack, "market");
+      assert.equal(musicTracks.horrorTrack, "horror-market");
+
+      // Simulate iframe error during Start Run handoff: must unlock menu cleanly instead of softlocking.
+      await menuPage.locator('[data-action="start"]').click();
+      await menuPage.locator('[data-run-mode="infinite"]').click();
+      await menuPage.waitForFunction(() => {
+        const frame = document.querySelector(".campaign-frame");
+        return frame && !frame.hidden && Boolean(frame.getAttribute("src"));
+      }, null, { timeout: 6000 });
+      await menuPage.evaluate(() => {
+        document.querySelector(".campaign-frame").dispatchEvent(new Event("error"));
+      });
+      const recovered = await menuPage.evaluate(() => ({
+        phase: JSON.parse(window.render_game_to_text()).phase,
+        startDisabled: document.querySelector('[data-action="start"]').disabled,
+        alertVisible: !document.querySelector(".campaign-load-error")?.hidden,
+      }));
+      assert.deepEqual(recovered, { phase: "menu", startDisabled: false, alertVisible: true });
+    } finally {
+      await menuContext.close();
+    }
+
+    // Opening VN keyboard accessibility (H15) & Back during completion (M19).
+    const vnContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    const vnPage = await vnContext.newPage();
+    vnPage.on("pageerror", (error) => browserErrors.push(error.message));
+    try {
+      await vnPage.goto(`${baseUrl}/local-test-pages/opening-vn.html`);
+      await vnPage.waitForSelector('[data-action="next"]');
+      await vnPage.locator('[data-action="next"]').click();
+      const indexAfterNext = await vnPage.evaluate(() => JSON.parse(window.render_game_to_text()).index);
+      assert.equal(indexAfterNext, 1);
+      await vnPage.locator('[data-action="back"]').focus();
+      await vnPage.keyboard.press("Enter");
+      const indexAfterKeyboardBack = await vnPage.evaluate(() => JSON.parse(window.render_game_to_text()).index);
+      assert.equal(indexAfterKeyboardBack, 0, "pressing Enter while Back is focused must go back, not advance");
+
+      // Skip to tutorial, then skip to complete, then immediately click Back to cancel completion cleanly.
+      for (let i = 0; i < 4; i += 1) {
+        await vnPage.locator('[data-action="skip"]').click();
+        await vnPage.waitForTimeout(25);
+      }
+      assert.equal(await vnPage.evaluate(() => JSON.parse(window.render_game_to_text()).phase), "complete");
+      await vnPage.locator('[data-action="back"]').click();
+      await vnPage.waitForTimeout(900);
+      const afterBackFromComplete = await vnPage.evaluate(() => ({
+        phase: JSON.parse(window.render_game_to_text()).phase,
+        curtainStuck: document.querySelector(".scene-transition-curtain").classList.contains("is-completing"),
+        stillOnVn: location.pathname.endsWith("opening-vn.html"),
+      }));
+      assert.deepEqual(afterBackFromComplete, { phase: "tutorial", curtainStuck: false, stillOnVn: true });
+    } finally {
+      await vnContext.close();
+    }
+  });
+
+  await check("root index.html Story Mode handoff flows through opening-vn into playable game without broken transition images", async () => {
+    const e2eContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    const e2ePage = await e2eContext.newPage();
+    e2ePage.on("pageerror", (error) => browserErrors.push(error.message));
+    try {
+      await e2ePage.goto(`${baseUrl}/`, { waitUntil: "load" });
+      await e2ePage.waitForSelector('[data-action="start"]');
+      await e2ePage.locator('[data-action="start"]').click();
+      await e2ePage.locator('[data-run-mode="story"]').click();
+
+      // Wait for opening-vn iframe to finish loading and for scheduleCampaignMenuRelease to release menu images.
+      await e2ePage.waitForFunction(
+        () => document.body.dataset.campaignScreen === "opening"
+          && document.body.dataset.campaignFrameReady === "true"
+          && document.body.dataset.campaignAssetsReleased === "true",
+        null,
+        { timeout: 15000 },
+      );
+
+      // Verify menu transition image was released and stashed, then observe its restoration on game handoff.
+      const releaseState = await e2ePage.evaluate(() => {
+        const msg = document.querySelector(".start-transition-message");
+        window.__gameHandoffObservedSrc = null;
+        const observer = new MutationObserver(() => {
+          if (document.body.dataset.campaignScreen === "game" && window.__gameHandoffObservedSrc === null) {
+            window.__gameHandoffObservedSrc = document.querySelector(".start-transition-message")?.getAttribute("src") || "";
+            observer.disconnect();
+          }
+        });
+        observer.observe(document.body, { attributes: true, attributeFilter: ["data-campaign-screen"] });
+        return {
+          srcCleared: !msg?.getAttribute("src"),
+          stashedSrc: Boolean(msg?.dataset.releasedSrc),
+        };
+      });
+      assert.deepEqual(releaseState, { srcCleared: true, stashedSrc: true });
+
+      // Skip Opening and Tutorial inside the embedded opening-vn iframe.
+      const vnFrame = e2ePage.frameLocator(".campaign-frame");
+      await vnFrame.locator('[data-action="skip"]').waitFor({ state: "visible", timeout: 10000 });
+      for (let i = 0; i < 4; i += 1) {
+        await vnFrame.locator('[data-action="skip"]').click();
+        await e2ePage.waitForTimeout(40);
+      }
+
+      // Wait for parent index.html to receive opening-vn:complete and transition the iframe into playable game.html.
+      await e2ePage.waitForFunction(
+        () => document.body.dataset.campaignScreen === "game" && document.body.dataset.campaignFrameReady === "true",
+        null,
+        { timeout: 15000 },
+      );
+      const observedSrc = await e2ePage.evaluate(() => window.__gameHandoffObservedSrc);
+      assert.ok(observedSrc && observedSrc.includes("assets/start-menu/"), `transition image must be restored on handoff (got ${JSON.stringify(observedSrc)})`);
+
+      const gameFrameHandle = await e2ePage.locator(".campaign-frame").elementHandle();
+      const gameFrame = await gameFrameHandle.contentFrame();
+      await gameFrame.waitForFunction(() => Boolean(window.__foodAnimals?.state), null, { timeout: 10000 });
+      const gameState = await gameFrame.evaluate(() => ({
+        phase: window.__foodAnimals.state.phase,
+        runMode: window.__foodAnimals.state.runMode,
+        round: window.__foodAnimals.state.round,
+        pathname: window.location.pathname,
+      }));
+      assert.equal(gameState.phase, "prep");
+      assert.equal(gameState.runMode, "story");
+      assert.equal(gameState.round, 1);
+      assert.ok(gameState.pathname.endsWith("/local-test-pages/game.html"), `unexpected game frame path: ${gameState.pathname}`);
+
+      // Self-review regressions:
+      // 1) Direct shop merge onto a bare keeper must promote a topping from a consumed copy.
+      // 2) Restoring a malformed snapshot with phase "battle" (no battle object) must be rejected.
+      const gameRegressions = await gameFrame.evaluate((key) => {
+        const g = window.__foodAnimals, s = g.state;
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null);
+        s.gold = 300;
+        const bareBoard = g.makeUnit("toast_tortoise", 1);
+        const toppedBench = g.makeUnit("toast_tortoise", 1);
+        toppedBench.item = g.makeItem("maple_leaf", 1);
+        const toppingUid = toppedBench.item.uid;
+        s.board[0] = bareBoard;
+        s.bench[0] = toppedBench;
+        s.shop[0] = g.makeUnit("toast_tortoise", 1);
+        s.shopSales[0] = null;
+        const directMerged = g.buyShopToSlot(0, "board", 0);
+        window.advanceTime(5000);
+        const promotedUid = s.board[0]?.item?.uid || null;
+
+        s.round = 4;
+        g.saveCurrentRun({ silent: true });
+        const savedRecord = JSON.parse(localStorage.getItem(key));
+        return { directMerged, tier: s.board[0]?.tier, promotedMatches: promotedUid === toppingUid, savedRecord };
+      }, storageKey);
+      assert.equal(gameRegressions.directMerged, true);
+      assert.equal(gameRegressions.tier, 2);
+      assert.equal(gameRegressions.promotedMatches, true);
+
+      const badBattleRecord = structuredClone(gameRegressions.savedRecord);
+      badBattleRecord.snapshot.state.phase = "battle";
+      const badBattleGame = await openGame({ record: badBattleRecord });
+      try {
+        const loaded = await badBattleGame.page.evaluate(() => ({
+          phase: window.__foodAnimals.state.phase,
+          round: window.__foodAnimals.state.round,
+        }));
+        assert.deepEqual(loaded, { phase: "prep", round: 1 }, "malformed phase:battle save must be rejected");
+      } finally {
+        await badBattleGame.context.close();
+      }
+
+      // 3) After menu asset release, duplicate/out-of-screen opening-vn:complete is ignored while on "game",
+      //    and a valid opening-stage handoff strips disallowed query params and recovers cleanly on iframe error.
+      await e2ePage.waitForFunction(
+        () => document.body.dataset.campaignAssetsReleased === "true",
+        null,
+        { timeout: 6000 },
+      );
+      const frameSrcBeforeDuplicate = await e2ePage.evaluate(() => document.querySelector(".campaign-frame").getAttribute("src") || "");
+      await e2ePage.evaluate(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: window.location.origin,
+          source: document.querySelector(".campaign-frame").contentWindow,
+          data: { type: "food-animals:opening-vn:complete", targetUrl: "local-test-pages/game.html?runMode=infinite" },
+        }));
+      });
+      const frameSrcAfterDuplicate = await e2ePage.evaluate(() => document.querySelector(".campaign-frame").getAttribute("src") || "");
+      assert.equal(frameSrcAfterDuplicate, frameSrcBeforeDuplicate, "opening-vn:complete must be ignored when campaignScreen is not opening");
+
+      await e2ePage.evaluate(() => {
+        document.body.dataset.campaignScreen = "opening";
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: window.location.origin,
+          source: document.querySelector(".campaign-frame").contentWindow,
+          data: { type: "food-animals:opening-vn:complete", targetUrl: "local-test-pages/game.html?mode=debug&theme=bogus&runMode=infinite" },
+        }));
+      });
+      const sanitizedFrameSrc = await e2ePage.evaluate(() => document.querySelector(".campaign-frame").getAttribute("src") || "");
+      assert.ok(sanitizedFrameSrc.includes("runMode=infinite"), `valid runMode should pass through (${sanitizedFrameSrc})`);
+      assert.ok(!sanitizedFrameSrc.includes("mode=debug"), `disallowed mode must be stripped (${sanitizedFrameSrc})`);
+      assert.ok(!sanitizedFrameSrc.includes("theme=bogus"), `disallowed theme must be stripped (${sanitizedFrameSrc})`);
+      await e2ePage.evaluate(() => {
+        document.querySelector(".campaign-frame").dispatchEvent(new Event("error"));
+      });
+      const menuRecovered = await e2ePage.evaluate(() => ({
+        phase: JSON.parse(window.render_game_to_text()).phase,
+        hasAlert: !document.querySelector(".campaign-load-error")?.hidden,
+        transitionImageRestored: Boolean(document.querySelector(".start-transition-message")?.getAttribute("src")),
+      }));
+      assert.deepEqual(menuRecovered, { phase: "menu", hasAlert: true, transitionImageRestored: true });
+    } finally {
+      await e2eContext.close();
+    }
+  });
+
+  await check("Phase 4 gameplay & lifecycle: brine coaster side, symmetric Fresh cleanse, sell item merge, board-bench swap, scout upgrade, compacted ledger, and offline exit", async () => {
+    const { page, context } = await openGame();
+    try {
+      const checks = await page.evaluate(() => {
+        const g = window.__foodAnimals, s = g.state;
+        // 1) Board <-> Bench unit swap via drag helper (moveUnitToOpenSlot)
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null); s.drinks.fill(null);
+        const boardUnit = g.makeUnit("toast_tortoise", 1);
+        const benchUnit = g.makeUnit("taco_tiger", 1);
+        s.board[0] = boardUnit;
+        s.bench[0] = benchUnit;
+        const swapped = g.moveUnitToOpenSlot("board", 0, "bench", 0);
+        const swapWorked = swapped && s.board[0]?.uid === benchUnit.uid && s.bench[0]?.uid === boardUnit.uid;
+
+        // 2) upgradeShop decrements arenaScout.shopsRemaining
+        s.gold = 300;
+        s.shopLevel = 1;
+        s.arenaScout = { arenaId: "sunny_breakfast_patio", arenaShort: "Patio", traitIds: ["breakfast"], shopsRemaining: 1 };
+        g.upgradeShop();
+        const scoutClearedOnUpgrade = s.arenaScout === null;
+
+        // 3) sellOwnedUnit returning a topping triggers item merge when 2 copies already exist
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null);
+        s.itemBench[4] = g.makeItem("maple_leaf", 1);
+        s.itemBench[5] = g.makeItem("maple_leaf", 1);
+        const holder = g.makeUnit("toast_tortoise", 1);
+        holder.item = g.makeItem("maple_leaf", 1);
+        s.board[0] = holder;
+        s.selected = { area: "board", index: 0 };
+        g.sellSelectedUnit();
+        window.advanceTime(5000);
+        const mergedToppings = [...s.itemBench, ...s.bench].filter((e) => e?.id === "maple_leaf");
+        const sellTriggeredItemMerge = mergedToppings.length === 1 && mergedToppings[0].tier === 2;
+
+        // 4) Symmetric Fresh (stage 2 = 4 units) cleanse vs Ocean opening slow + Brine drink toss launches from ally coaster
+        s.board.fill(null); s.bench.fill(null); s.itemBench.fill(null); s.drinks.fill(null);
+        s.board[0] = g.makeUnit("herb_hare", 1);
+        s.board[1] = g.makeUnit("cucumber_cobra", 1);
+        s.board[2] = g.makeUnit("green_juice_goose", 1);
+        s.board[3] = g.makeUnit("avocado_axolotl", 1);
+        const brineDrink = Object.values(window.FoodAnimalsItemData.ITEMS).find((i) => i.drinkPulseType === "brine");
+        s.drinks[0] = g.makeItem(brineDrink.id, 2);
+        s.enemyPreview = {
+          round: s.round,
+          units: [g.makeUnit("sushi_seal", 1), g.makeUnit("kelp_koala", 1)],
+          drinks: Array(6).fill(null),
+          plan: null,
+        };
+        g.startBattle();
+        s.phaseTransition = null;
+        const allyFreshCleansed = s.battle.allies.every((u) => !u.slowed);
+        s.battle.allies.forEach((u) => { u.cooldown = 99; u.hp = u.maxHp = 5000; });
+        s.battle.enemies.forEach((u) => { u.cooldown = 99; u.hp = u.maxHp = 5000; u.row = 0; });
+        s.battle.drinkTosses = [];
+        s.battle.allyDrinks[0].drinkPulseTimer = 0.01;
+        window.advanceTime(100);
+        const brineToss = s.battle.drinkTosses.find((t) => t.kind === "brine");
+        const brineFromAllySide = Boolean(brineToss && brineToss.side === "ally");
+
+        // 5) Compacted ledger blocks openCombatLedgerReview
+        s.phase = "result";
+        s.battle = null;
+        s.lastCombatLedger = { result: "win", heartDamage: 0, compacted: true, units: {}, events: [], frames: [] };
+        const openedCompactedLedger = g.openCombatLedgerReview();
+
+        return {
+          swapWorked,
+          scoutClearedOnUpgrade,
+          sellTriggeredItemMerge,
+          allyFreshCleansed,
+          brineFromAllySide,
+          openedCompactedLedger,
+        };
+      });
+      assert.deepEqual(checks, {
+        swapWorked: true,
+        scoutClearedOnUpgrade: true,
+        sellTriggeredItemMerge: true,
+        allyFreshCleansed: true,
+        brineFromAllySide: true,
+        openedCompactedLedger: false,
+      });
+
+      // 6) Fresh unrevealed run ignores 'h' spoiler hotkey; second-click exit without saving escapes disabled storage
+      await page.evaluate(() => {
+        localStorage.removeItem("harvest-friends:horror-revealed:v1");
+        localStorage.removeItem("harvest-friends:horror-menu-unlocked:v1");
+        localStorage.removeItem("harvest-friends:game-completed:v1");
+        window.__foodAnimals.state.phase = "prep";
+        window.__foodAnimals.state.realityBroken = false;
+        window.__foodAnimals.state.realityOverride = null;
+      });
+      await page.keyboard.press("h");
+      const realityAfterH = await page.evaluate(() => window.__foodAnimals.state.realityOverride);
+      assert.equal(realityAfterH, null, "fresh unrevealed run must ignore h spoiler hotkey");
+
+      // Drive real Enter x2 with storage blocked to confirm 1st warns & 2nd exits cleanly.
+      await page.evaluate((key) => {
+        window.__origSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) throw new DOMException("blocked", "QuotaExceededError");
+          return window.__origSetItem.call(this, name, value);
+        };
+        window.__foodAnimals.openOptionsMenu();
+        window.__foodAnimals.state.optionsMenu.selected = "exit";
+      }, storageKey);
+      await page.keyboard.press("Enter");
+      const afterFirstBlockedExit = await page.evaluate(() => ({
+        open: window.__foodAnimals.state.optionsMenu.open,
+        transition: Boolean(window.__foodAnimals.state.shopReturnStaticTransition),
+      }));
+      assert.deepEqual(afterFirstBlockedExit, { open: true, transition: false });
+      await page.keyboard.press("Enter");
+      const afterSecondBlockedExit = await page.evaluate(() => {
+        Storage.prototype.setItem = window.__origSetItem;
+        return {
+          open: window.__foodAnimals.state.optionsMenu.open,
+          transitionSource: window.__foodAnimals.state.shopReturnStaticTransition?.source || null,
+        };
+      });
+      assert.deepEqual(afterSecondBlockedExit, { open: false, transitionSource: "normalMenuReturn" });
+    } finally {
+      await context.close();
     }
   });
   assert.deepEqual(browserErrors, [], "recovery checks must not produce browser exceptions");

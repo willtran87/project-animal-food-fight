@@ -26,49 +26,57 @@ function hashFile(filePath) {
   return hashContent(readText(filePath));
 }
 
-function replaceScriptEntryVersions(source) {
-  return source.replace(/\[\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,?\s*\]/g, (match, name) => {
-    const scriptPath = path.join(repoRoot, "src", `${name}.js`);
-    if (!fs.existsSync(scriptPath)) return match;
-    return `["${name}", "${hashFile(scriptPath)}"]`;
-  });
-}
-
 function replaceLoaderVersions(source, loaderVersion) {
-  return source.replace(/src="src\/app-scripts\.js\?v=[^"]+"/g, `src="src/app-scripts.js?v=${loaderVersion}"`);
+  let matched = false;
+  const updated = source.replace(/src="src\/app-scripts\.js\?v=[^"]+"/g, () => {
+    matched = true;
+    return `src="src/app-scripts.js?v=${loaderVersion}"`;
+  });
+  if (!matched) {
+    throw new Error("Expected at least one src/app-scripts.js?v=... tag");
+  }
+  return updated;
 }
 
-const originalAppScripts = readText(appScriptsPath);
-const updatedAppScripts = replaceScriptEntryVersions(originalAppScripts);
-const loaderVersion = hashContent(updatedAppScripts);
+function replaceStylesheetVersions(source) {
+  let matched = false;
+  const updated = source.replace(/href="(styles\/[^"?]+\.css)(?:\?v=[^"]*)?"/g, (_, relativePath) => {
+    const cssPath = path.join(repoRoot, relativePath);
+    if (!fs.existsSync(cssPath)) {
+      throw new Error(`Referenced stylesheet does not exist: ${relativePath}`);
+    }
+    matched = true;
+    return `href="${relativePath}?v=${hashFile(cssPath)}"`;
+  });
+  if (!matched) {
+    throw new Error("Expected at least one styles/*.css stylesheet link");
+  }
+  return updated;
+}
+
+const loaderVersion = hashFile(appScriptsPath);
 
 const pendingUpdates = [];
-if (updatedAppScripts !== originalAppScripts) {
-  pendingUpdates.push(path.relative(repoRoot, appScriptsPath));
-}
-
 const htmlUpdates = htmlPaths.map((htmlPath) => {
   const originalHtml = readText(htmlPath);
-  const updatedHtml = replaceLoaderVersions(originalHtml, loaderVersion);
+  const updatedHtml = replaceStylesheetVersions(replaceLoaderVersions(originalHtml, loaderVersion));
   if (updatedHtml !== originalHtml) pendingUpdates.push(path.relative(repoRoot, htmlPath));
   return { htmlPath, updatedHtml };
 });
 
 if (checkOnly) {
   if (pendingUpdates.length) {
-    console.error("Script cache versions are stale:");
+    console.error("Script and stylesheet cache versions are stale:");
     pendingUpdates.forEach((filePath) => console.error(`- ${filePath}`));
-    console.error("Run `npm run update:script-versions` to refresh them.");
+    console.error("Run `npm run build:runtime` (or `npm run update:script-versions`) to refresh them.");
     process.exit(1);
   }
-  console.log(`Script cache versions are current (${loaderVersion}).`);
+  console.log(`Script and stylesheet cache versions are current (${loaderVersion}).`);
   process.exit(0);
 }
 
-fs.writeFileSync(appScriptsPath, updatedAppScripts);
-for (const htmlPath of htmlPaths) {
-  const update = htmlUpdates.find((entry) => entry.htmlPath === htmlPath);
-  fs.writeFileSync(htmlPath, update.updatedHtml);
+for (const update of htmlUpdates) {
+  fs.writeFileSync(update.htmlPath, update.updatedHtml);
 }
 
-console.log(`Updated script cache versions with ${loaderVersion}.`);
+console.log(`Updated script and stylesheet cache versions with ${loaderVersion}.`);

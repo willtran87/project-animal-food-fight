@@ -409,6 +409,7 @@
       ctx.fillText(labels.skipInstruction || "Click Skip again to confirm.", confirmX + confirmW / 2, confirmY + 28 * scale);
     }
 
+    const baseAlpha = ctx.globalAlpha;
     const drawStoryButton = (rect, label, buttonOptions = {}) => {
       const enabled = buttonOptions.enabled !== false;
       drawRoundedRect(rect.x, rect.y, rect.w, rect.h, 8 * scale);
@@ -420,12 +421,12 @@
       ctx.lineWidth = horror ? 1 * scale : 0;
       if (horror) ctx.stroke();
       ctx.fillStyle = horror ? (buttonOptions.confirming ? "#ffb0b8" : "#d7ffe0") : buttonOptions.primary || buttonOptions.confirming ? "#fff9df" : "#16392d";
-      ctx.globalAlpha = enabled ? 1 : 0.42;
+      ctx.globalAlpha = baseAlpha * (enabled ? 1 : 0.42);
       ctx.font = `900 ${13 * scale}px ${DEFAULT_FONT_FAMILY}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       drawFitText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 1 * scale, rect.w - 18 * scale, `900 ${13 * scale}px ${DEFAULT_FONT_FAMILY}`, ctx.fillStyle, "center");
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = baseAlpha;
     };
 
     drawStoryButton(backButton, labels.back || "Back", { enabled: canGoBack });

@@ -869,12 +869,12 @@ button {
   right: 15%;
   bottom: 2.5%;
   z-index: 5;
-  height: 19.8%;
+  height: clamp(148px, 23.5%, 226px);
   min-height: 0;
-  padding: 4.4cqh 1.75cqw 2cqh;
+  padding: clamp(20px, 3.1cqh, 30px) 1.75cqw clamp(10px, 1.5cqh, 14px);
   display: grid;
-  grid-template-rows: 1fr auto;
-  gap: 1.4cqh;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: clamp(6px, 1cqh, 10px);
   border-color: var(--panel-edge);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 247, 215, 0.08)),
@@ -938,11 +938,17 @@ button {
 
 .dialogue-text {
   margin: 0;
-  max-width: calc(100% - 78px);
+  max-width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
   font-weight: 900;
-  font-size: clamp(0.95rem, 1.72vw, 1.25rem);
-  line-height: 1.36;
-  align-self: center;
+  font-size: clamp(0.88rem, 1.48vw, 1.16rem);
+  line-height: 1.32;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
 }
 
 .dialogue-panel.inner-monologue .dialogue-text {
@@ -954,12 +960,12 @@ button {
 .beat-progress {
   position: absolute;
   right: 26px;
-  top: 24px;
+  top: -15px;
   padding: 3px 10px;
-  border: 2px solid rgba(111, 117, 70, 0.34);
+  border: 2px solid rgba(111, 117, 70, 0.42);
   border-radius: 8px;
-  color: rgba(49, 66, 38, 0.82);
-  background: rgba(255, 251, 234, 0.72);
+  color: rgba(49, 66, 38, 0.9);
+  background: rgba(255, 251, 234, 0.94);
   font-weight: 900;
   font-size: 0.78rem;
 }
@@ -967,7 +973,8 @@ button {
 .skip-confirm {
   position: absolute;
   right: 26px;
-  top: -44px;
+  top: auto;
+  bottom: calc(100% + 26px);
   max-width: 340px;
   padding: 5px 12px;
   border: 2px solid rgba(141, 36, 52, 0.42);
@@ -1242,7 +1249,9 @@ button {
 
   .dialogue-text {
     max-width: 100%;
-    padding-right: 48px;
+    min-height: 0;
+    max-height: 100%;
+    padding-right: 0;
     overflow-y: auto;
     font-size: 1rem;
     line-height: 1.35;
@@ -1250,14 +1259,15 @@ button {
 
   .beat-progress {
     right: 10px;
-    top: 14px;
+    top: -13px;
     padding: 3px 7px;
     font-size: 0.72rem;
   }
 
   .skip-confirm {
     right: 8px;
-    top: -48px;
+    top: auto;
+    bottom: calc(100% + 24px);
     max-width: 250px;
     padding: 5px 8px;
     font-size: 0.68rem;
@@ -1272,7 +1282,7 @@ button {
   }
 }
 
-@media (pointer: coarse) and (max-height: 760px) and (orientation: landscape) {
+@media (max-height: 540px) and (orientation: landscape), (pointer: coarse) and (max-height: 760px) and (orientation: landscape) {
   .vn-shell {
     padding: 8px;
   }
@@ -1282,12 +1292,14 @@ button {
     right: 8%;
     bottom: 2%;
     height: 48%;
-    padding: 30px 12px 8px;
+    padding: 24px 12px 8px;
     gap: 6px;
   }
 
   .dialogue-text {
-    max-width: calc(100% - 64px);
+    max-width: 100%;
+    min-height: 0;
+    max-height: 100%;
     overflow-y: auto;
     font-size: 0.88rem;
     line-height: 1.28;
@@ -1311,7 +1323,18 @@ button {
 }
 
 .vn-stage[data-opening-assets-released="true"] .paddock-preview,
-.vn-stage[data-opening-assets-released="true"] .scene-transition-curtain:not(.is-tutorial-entering):not(.is-tutorial-completing),
+.vn-stage[data-opening-assets-released="true"] .scene-transition-curtain:not(.is-tutorial-entering):not(.is-completing),
 .tutorial-shop[data-frame-ready="true"] {
   background-image: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vn-stage,
+  .vn-stage *,
+  .vn-stage *::before,
+  .vn-stage *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
 }

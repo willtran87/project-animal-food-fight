@@ -34,6 +34,92 @@
     return step;
   }
 
+  function applyBurn(target, options = {}) {
+    if (!target || target.dead || (typeof target.hp === "number" && target.hp <= 0)) return null;
+    const remaining = Math.max(0, Number(options.remaining) || 0);
+    const damage = Math.max(1, Math.round(Number(options.damage) || 0));
+    if (remaining <= 0) return target.burn || null;
+    const existing = target.burn;
+    if (existing) {
+      const tick = Number.isFinite(existing.tick) ? existing.tick : 1;
+      const keepExistingStrength = (existing.damage || 0) > damage;
+      target.burn = {
+        remaining: Math.max(existing.remaining || 0, remaining),
+        tick,
+        damage: keepExistingStrength ? existing.damage : damage,
+        source: keepExistingStrength ? (existing.source || options.source || null) : (options.source || existing.source || null),
+      };
+      return target.burn;
+    }
+    target.burn = {
+      remaining,
+      tick: 1,
+      damage,
+      source: options.source || null,
+    };
+    return target.burn;
+  }
+
+  function setTimedPctStatus(unit, key, pct, duration) {
+    if (!unit || unit.dead || !key) return null;
+    const rem = Math.max(0, Number(duration) || 0);
+    const strength = Math.max(0, Number(pct) || 0);
+    if (rem <= 0 || strength <= 0) return unit[key] || null;
+    const current = unit[key];
+    unit[key] = {
+      remaining: Math.max(current?.remaining || 0, rem),
+      pct: Math.max(current?.pct || 0, strength),
+    };
+    return unit[key];
+  }
+
+  function setTimedRemaining(unit, key, duration) {
+    if (!unit || unit.dead || !key) return null;
+    const rem = Math.max(0, Number(duration) || 0);
+    if (rem <= 0) return unit[key] || null;
+    const current = unit[key];
+    unit[key] = {
+      remaining: Math.max(current?.remaining || 0, rem),
+    };
+    return unit[key];
+  }
+
+  function setTimedMark(unit, options = {}) {
+    if (!unit || unit.dead) return null;
+    const rem = Math.max(0, Number(options.remaining) || 0);
+    const damagePct = Math.max(0, Number(options.damagePct) || 0);
+    if (rem <= 0 || damagePct <= 0) return unit.mark || null;
+    const existing = unit.mark;
+    if (existing) {
+      const keepExisting = (existing.damagePct || 0) > damagePct;
+      unit.mark = {
+        sourceUid: keepExisting ? existing.sourceUid : (options.sourceUid ?? existing.sourceUid),
+        remaining: Math.max(existing.remaining || 0, rem),
+        damagePct: keepExisting ? existing.damagePct : damagePct,
+      };
+      return unit.mark;
+    }
+    unit.mark = {
+      sourceUid: options.sourceUid,
+      remaining: rem,
+      damagePct,
+    };
+    return unit.mark;
+  }
+
+  function setTimedAntiSupport(unit, options = {}) {
+    if (!unit || unit.dead) return null;
+    const rem = Math.max(0, Number(options.remaining) || 0);
+    const reductionPct = Math.max(0, Number(options.reductionPct) || 0);
+    if (rem <= 0 || reductionPct <= 0) return unit.antiSupport || null;
+    const existing = unit.antiSupport;
+    unit.antiSupport = {
+      remaining: Math.max(existing?.remaining || 0, rem),
+      reductionPct: Math.max(existing?.reductionPct || 0, reductionPct),
+    };
+    return unit.antiSupport;
+  }
+
   function activeEffects(unit, styles, options = {}) {
     const effects = [];
     if (unit.burn) effects.push(descriptor(styles, "burn"));
@@ -53,8 +139,13 @@
   window.FoodAnimalsStatusRuntime = {
     activeEffects,
     appliedCooldownDelay,
+    applyBurn,
     cooldownDelayResistance,
     duration,
     negativeStatusStep,
+    setTimedAntiSupport,
+    setTimedMark,
+    setTimedPctStatus,
+    setTimedRemaining,
   };
 })();

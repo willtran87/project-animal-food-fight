@@ -66,40 +66,71 @@
     const value = String(text || "");
     const minPx = options.minPx ?? 6;
     const measure = options.measureText || ((candidate, candidateFont) => measureWidth(ctx, candidate, { ...options, font: candidateFont }));
-    ctx.fillStyle = color;
-    let px = fontPx(font);
-    ctx.font = font;
-    while (px > minPx && measure(value, ctx.font) > maxWidth) {
-      px = Math.max(minPx, px - 0.5);
-      ctx.font = scaleFont(font, px);
+    const previousAlign = ctx.textAlign;
+    if (options.align) ctx.textAlign = options.align;
+    try {
+      ctx.fillStyle = color;
+      let px = fontPx(font);
+      ctx.font = font;
+      while (px > minPx && measure(value, ctx.font) > maxWidth) {
+        px = Math.max(minPx, px - 0.5);
+        ctx.font = scaleFont(font, px);
+      }
+      if (measure(value, ctx.font) > maxWidth) {
+        if (typeof options.fitText === "function") {
+          options.fitText(value, x, y, maxWidth, ctx.font, color, options.align);
+          return;
+        }
+        if (typeof window !== "undefined" && window.FoodAnimalsCanvasUi?.fitText) {
+          window.FoodAnimalsCanvasUi.fitText(ctx, value, x, y, maxWidth, ctx.font, color, {
+            align: options.align,
+            measureText: (candidate) => measure(candidate, ctx.font),
+          });
+          return;
+        }
+        ctx.fillText(value, x, y, Math.max(1, maxWidth));
+        return;
+      }
+      ctx.fillText(value, x, y);
+    } finally {
+      if (ctx.textAlign !== previousAlign) ctx.textAlign = previousAlign;
     }
-    ctx.fillText(value, x, y);
   }
 
   function drawLimited(ctx, text, x, y, maxWidth, lineHeight, maxLines, options = {}) {
-    const words = String(text || "").split(" ");
+    const limit = Math.floor(Number(maxLines) || 0);
+    if (limit <= 0) return 0;
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return 0;
     let line = "";
     let lines = 0;
     const measure = options.measureText || ((candidate, font) => measureWidth(ctx, candidate, { ...options, font }));
     const fitText = options.fitText || ((value, fx, fy, fw) => ctx.fillText(value, fx, fy));
+    const drawFittedOrRaw = (value, dy) => {
+      if (measure(value, ctx.font) > maxWidth) fitText(value, x, dy, maxWidth, ctx.font, ctx.fillStyle);
+      else ctx.fillText(value, x, dy);
+    };
     for (let i = 0; i < words.length; i += 1) {
       const word = words[i];
       const test = line ? `${line} ${word}` : word;
       if (measure(test, ctx.font) > maxWidth && line) {
         lines += 1;
-        if (lines >= maxLines) {
+        if (lines >= limit) {
           fitText(`${line}...`, x, y, maxWidth, ctx.font, ctx.fillStyle);
           return lines;
         }
-        ctx.fillText(line, x, y);
+        drawFittedOrRaw(line, y);
         line = word;
         y += lineHeight;
       } else {
         line = test;
       }
     }
-    if (line && lines < maxLines) ctx.fillText(line, x, y);
-    return lines + (line ? 1 : 0);
+    if (line && lines < limit) {
+      drawFittedOrRaw(line, y);
+      lines += 1;
+    }
+    return lines;
   }
 
   window.FoodAnimalsCanvasText = {

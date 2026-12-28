@@ -56,7 +56,7 @@
 
   function statusDurationBonus(arena, source) {
     if (!source) return 0;
-    if (arena?.id === "spice_bazaar" && (hasAnyTrait(source, ["spicy"]) || hasAnyFamily(source, ["spice", "fermented"]))) return 0.16;
+    if (arena?.id === "spice_bazaar" && (hasAnyTrait(source, ["spicy", "street_food"]) || hasAnyFamily(source, ["spice", "fermented"]))) return 0.16;
     if (arena?.id === "frozen_parfait_peak" && hasAnyFamily(source, ["dairy"])) return 0.16;
     return 0;
   }
@@ -72,7 +72,7 @@
   function supportMultiplier(arena, unit) {
     if (!unit) return 1;
     let multiplier = 1;
-    if (arena?.id === "spice_bazaar" && hasTrait(unit, "sweet")) multiplier *= 0.94;
+    if (arena?.id === "sunny_breakfast_patio" && hasTrait(unit, "sweet")) multiplier *= 0.94;
     if (arena?.id === "dim_sum_kitchen" && hasTrait(unit, "street_food")) multiplier *= 1.08;
     return multiplier;
   }
@@ -82,9 +82,16 @@
     let multiplier = 1;
     if (!options.status && arena?.id === "rainy_fish_market" && hasTrait(source, "ocean") && target.col === options.backCol) multiplier *= 1.1;
     if (!options.status && arena?.id === "street_festival" && hasAnyTrait(source, ["street_food", "spicy", "snack"])) {
-      if ((source.arenaFestivalHits || 0) < 3) {
+      const hits = source.arenaFestivalHits || 0;
+      const buffed = options.secondaryHit && source.lastHitFestivalBuffed != null
+        ? source.lastHitFestivalBuffed
+        : hits < 3;
+      if (options.consumeHits) {
+        source.lastHitFestivalBuffed = hits < 3;
+        if (hits < 3) source.arenaFestivalHits = hits + 1;
+      }
+      if (buffed) {
         multiplier *= 1.1;
-        source.arenaFestivalHits = (source.arenaFestivalHits || 0) + 1;
       }
     }
     if (arena?.id === "spice_bazaar" && hasAnyTrait(source, ["spicy", "street_food"])) multiplier *= options.status ? 1.1 : 1.06;

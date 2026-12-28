@@ -307,6 +307,7 @@
     trait_sweet: [4, 0],
     trait_snack: [5, 0],
     trait_street_food: [6, 0],
+    trait_fresh: [7, 0],
     trait_frozen: [7, 0],
     trait_guardian: [2, 3],
     reward_gold: [0, 1],

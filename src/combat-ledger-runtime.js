@@ -48,11 +48,13 @@
     const events = ledger.events || [];
     const allyStatusDamage = Number.isFinite(ledger.ally?.statusDamageDealt)
       ? ledger.ally.statusDamageDealt
-      : events.reduce((total, event) => (
-          event.type === "damage" && event.kind === "status" && ledgerUnitSide(ledger, event.sourceUid) === "ally"
+      : events.reduce((total, event) => {
+          const targetSide = ledgerUnitSide(ledger, event.targetUid);
+          const hostile = event.sourceUid !== event.targetUid && (!targetSide || targetSide !== "ally");
+          return event.type === "damage" && event.kind === "status" && ledgerUnitSide(ledger, event.sourceUid) === "ally" && hostile
             ? total + (event.amount || 0)
-            : total
-        ), 0);
+            : total;
+        }, 0);
     const shieldAbsorbed = Number.isFinite(ledger.ally?.shieldAbsorbed)
       ? ledger.ally.shieldAbsorbed
       : events.reduce((total, event) => (
@@ -116,8 +118,9 @@
     events.forEach((event) => {
       const sourceSide = ledgerUnitSide(ledger, event.sourceUid);
       const targetSide = ledgerUnitSide(ledger, event.targetUid);
+      const hostile = event.sourceUid !== event.targetUid && (!targetSide || sourceSide !== targetSide);
       if (event.type === "damage") {
-        if (sourceSide === "ally") {
+        if (sourceSide === "ally" && hostile) {
           stats.damageDealt += event.amount || 0;
           if (event.kind === "status") stats.statusDamage += event.amount || 0;
         }
@@ -126,7 +129,9 @@
         if (event.kind === "heal") stats.healing += event.amount || 0;
         else stats.shielding += event.amount || 0;
       } else if (event.type === "ko") {
-        if (sourceSide === "ally") stats.kos += 1;
+        const targetUnit = event.targetUid != null ? ledgerUnits(ledger).find((unit) => unit.uid === event.targetUid) : null;
+        if (targetUnit?.isDecoy || event.targetIsDecoy) return;
+        if (sourceSide === "ally" && hostile) stats.kos += 1;
         if (targetSide === "ally") stats.losses += 1;
       }
     });
@@ -146,6 +151,7 @@
       filter: "all",
       frameIndex: -1,
       logScrollOffset: 0,
+      participantScrollOffset: 0,
       focusedEventSeq: null,
       eventTypeFilters: defaultEventTypeFilters(),
       bigMomentsOnly: false,
@@ -179,8 +185,9 @@
 
   function normalizeEventTypeFilters(filters, definitions = []) {
     const normalized = defaultEventTypeFilters();
-    definitions.forEach((filter) => {
-      normalized[filter.id] = filters?.[filter.id] !== false;
+    const ids = definitions.length ? definitions.map((filter) => filter.id) : Object.keys(normalized);
+    ids.forEach((id) => {
+      normalized[id] = filters?.[id] !== false;
     });
     return Object.values(normalized).some(Boolean) ? normalized : defaultEventTypeFilters();
   }

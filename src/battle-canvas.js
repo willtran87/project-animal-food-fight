@@ -1,5 +1,6 @@
 (function () {
   function clamp01(value) {
+    if (!Number.isFinite(value)) return 0;
     return Math.max(0, Math.min(1, value));
   }
 
@@ -53,7 +54,8 @@
   }
 
   function projectileFrame(from, to, remaining, duration, arcHeight = 56) {
-    const progress = clamp01(1 - remaining / duration);
+    const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    const progress = safeDuration > 0 ? clamp01(1 - remaining / safeDuration) : 1;
     const eased = 1 - (1 - progress) ** 2;
     return {
       progress,
@@ -85,11 +87,11 @@
     return Math.floor((index + 1) * copies / total) - Math.floor(index * copies / total);
   }
 
-  function projectileTrailFrame(from, to, progress, index, spin, rotationStart = 0, support = false) {
+  function projectileTrailFrame(from, to, progress, index, spin, rotationStart = 0, support = false, arcHeight = 56) {
     const lag = (index + 1) * 0.1;
     const sampleProgress = progress - lag;
     if (sampleProgress <= 0 || progress >= 1) return null;
-    const frame = projectileFrame(from, to, 1 - sampleProgress, 1);
+    const frame = projectileFrame(from, to, 1 - sampleProgress, 1, arcHeight);
     return {
       x: frame.x,
       y: frame.y,
@@ -115,15 +117,17 @@
 
   function drinkPulseMotion(item, battle, options = {}) {
     const start = item?.drinkPulseAnimStart;
-    if (typeof start !== "number" || !battle) return { y: 0, scaleX: 1, scaleY: 1 };
-    const t = (battle.elapsed - start) / options.duration;
-    if (t < 0 || t >= 1) return { y: 0, scaleX: 1, scaleY: 1 };
+    const duration = Number(options.duration);
+    const hopPixels = Number.isFinite(options.hopPixels) ? options.hopPixels : 0;
+    if (typeof start !== "number" || !battle || !Number.isFinite(duration) || duration <= 0) return { y: 0, scaleX: 1, scaleY: 1 };
+    const t = (battle.elapsed - start) / duration;
+    if (!Number.isFinite(t) || t < 0 || t >= 1) return { y: 0, scaleX: 1, scaleY: 1 };
     const compress = Math.sin(clamp01(t / 0.26) * Math.PI);
     const springT = clamp01((t - 0.18) / 0.82);
     const hop = Math.sin(springT * Math.PI);
     const rebound = Math.sin(springT * Math.PI * 3) * (1 - springT);
     return {
-      y: compress * 2 - hop * options.hopPixels,
+      y: compress * 2 - hop * hopPixels,
       scaleX: 1 + compress * 0.1 - rebound * 0.035,
       scaleY: 1 - compress * 0.12 + rebound * 0.055,
     };

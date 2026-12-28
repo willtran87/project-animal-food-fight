@@ -45,8 +45,9 @@
 
   function next(state) {
     if (!state || typeof state !== "object") return Math.random();
-    const value = valueAt(state.seed, state.calls);
-    state.calls += 1;
+    const calls = Number.isFinite(state.calls) ? Math.max(0, Math.floor(state.calls)) : 0;
+    const value = valueAt(state.seed, calls);
+    state.calls = calls + 1;
     return value;
   }
 

@@ -25,7 +25,9 @@
   }
 
   function routeElapsed(search = window.location.search) {
-    const raw = Number(param("elapsed", search));
+    const rawText = param("elapsed", search);
+    if (!rawText) return null;
+    const raw = Number(rawText);
     return Number.isFinite(raw) ? Math.max(0, raw) : null;
   }
 

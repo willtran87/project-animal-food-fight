@@ -64,19 +64,24 @@ const rarityData = context.FoodAnimalsRarityShopData;
 const economyData = context.FoodAnimalsEconomyEnemyData;
 const presentationData = context.FoodAnimalsPresentationData;
 const statusData = context.FoodAnimalsStatusEffectData;
+const storyData = context.FoodAnimalsStoryData;
+const copyData = context.FoodAnimalsCopyData;
 
 assert.ok(itemData, "FoodAnimalsItemData should load");
 assert.ok(unitData, "FoodAnimalsUnitData should load");
 assert.ok(traitData, "FoodAnimalsTraitArenaData should load");
 assert.ok(rarityData, "FoodAnimalsRarityShopData should load");
+assert.ok(storyData, "FoodAnimalsStoryData should load");
+assert.ok(copyData, "FoodAnimalsCopyData should load");
 
 const rarityIds = new Set(Object.keys(rarityData.RARITIES || {}));
 const traitIds = new Set(Object.keys(traitData.TRAITS || {}));
-const itemIds = new Set((itemData.ITEMS || []).map((item) => item.id));
-const unitIds = new Set((unitData.CATALOG || []).map((unit) => unit.id));
-
-unique([...itemIds], "item id");
-unique([...unitIds], "unit id");
+const rawItemIds = (itemData.ITEMS || []).map((item) => item.id);
+const rawUnitIds = (unitData.CATALOG || []).map((unit) => unit.id);
+unique(rawItemIds, "item id");
+unique(rawUnitIds, "unit id");
+const itemIds = new Set(rawItemIds);
+const unitIds = new Set(rawUnitIds);
 
 for (const item of itemData.ITEMS || []) {
   check(Boolean(item.id), "Item missing id");
@@ -117,12 +122,35 @@ for (const [unitId, favorite] of Object.entries(traitData.FAVORITE_TOPPINGS || {
   check(typeof favorite?.bonus === "string" && favorite.bonus.length > 0, `Favorite topping for ${unitId} missing bonus copy`);
 }
 
+unique((traitData.ARENAS || []).map((arena) => arena.id), "arena id");
+const arenaIds = new Set((traitData.ARENAS || []).map((arena) => arena.id));
 for (const arena of traitData.ARENAS || []) {
   check(Boolean(arena.id), "Arena missing id");
   check(Boolean(arena.name), `Arena ${arena.id} missing name`);
   check(Boolean(arena.backgroundSrc), `Arena ${arena.id} missing backgroundSrc`);
   check(Array.isArray(arena.effects) && arena.effects.length >= 1, `Arena ${arena.id} missing effects`);
 }
+for (const arenaId of Object.keys(copyData.COPY_THEMES?.horror?.arenas || {})) {
+  check(arenaIds.has(arenaId), `Horror copy arena override maps unknown arena ${arenaId}`);
+}
+for (const arenaId of arenaIds) {
+  check(Boolean(copyData.COPY_THEMES?.horror?.arenas?.[arenaId]?.backgroundSrc), `Horror copy arena ${arenaId} missing backgroundSrc`);
+}
+
+const storyMilestones = Object.entries(storyData.STORY_MILESTONES || {});
+check(storyMilestones.length > 0, "STORY_MILESTONES should define milestones");
+for (const [id, milestone] of storyMilestones) {
+  check(Boolean(id), "Story milestone missing id");
+  check(Number.isInteger(milestone?.round) && milestone.round >= 1, `Story milestone ${id} has invalid round`);
+  check(Array.isArray(milestone?.beats) && milestone.beats.length > 0, `Story milestone ${id} missing beats`);
+  for (const [beatIndex, beat] of (milestone?.beats || []).entries()) {
+    check(typeof beat?.text === "string" && beat.text.trim().length > 0, `Story milestone ${id} beat ${beatIndex} missing text`);
+  }
+}
+check(
+  Boolean(storyData.FINAL_TABS_STORY?.id) && Array.isArray(storyData.FINAL_TABS_STORY?.beats) && storyData.FINAL_TABS_STORY.beats.length > 0,
+  "FINAL_TABS_STORY should have an id and non-empty beats",
+);
 
 for (const level of rarityData.SHOP_LEVELS || []) {
   check(Number.isInteger(level.level), `Shop level has invalid level ${level.level}`);
@@ -149,6 +177,8 @@ const assetStrings = collectAssetStrings({
   traitData,
   presentationData,
   statusData,
+  storyData,
+  copyData,
 });
 for (const relPath of assetStrings) {
   check(fs.existsSync(path.join(repoRoot, relPath)), `Exported asset path does not exist: ${relPath}`);

@@ -1,24 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  collectRuntimeAssetAllowlist,
+  RUNTIME_ASSET_EXTENSIONS,
+  RUNTIME_HTML_FILES,
+} from "./runtime-asset-allowlist.mjs";
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(toolsDir, "..");
 const outputRoot = path.join(repoRoot, "pages-dist");
-const unusedReportPath = path.join(repoRoot, "output", "unused-assets-report.json");
-const runtimeAssetExtensions = new Set([".json", ".mp3", ".png", ".wav", ".webp"]);
-
-if (!fs.existsSync(unusedReportPath)) {
-  throw new Error("Missing output/unused-assets-report.json. Run npm run report:unused-assets first.");
-}
-
-const unusedReport = JSON.parse(fs.readFileSync(unusedReportPath, "utf8"));
-const unusedAssets = new Set((unusedReport.unused || []).map((file) => file.replaceAll("\\", "/")));
-const retainedRuntimeAssets = new Set(
-  (unusedReport.triaged || [])
-    .filter((entry) => entry.action === "keep-retained" && entry.category === "field-guide-page")
-    .map((entry) => entry.file.replaceAll("\\", "/")),
-);
+const manifestOutputPath = path.join(repoRoot, "output", "deployment-manifest.json");
 
 function resetOutput() {
   fs.rmSync(outputRoot, { recursive: true, force: true });
@@ -41,39 +33,58 @@ function copyDirectory(relativeDir, filter = () => true) {
   }
 }
 
-function deployableAsset(relativePath) {
+function assertDeployableAsset(relativePath) {
   const normalized = relativePath.replaceAll("\\", "/");
-  if (unusedAssets.has(normalized) && !retainedRuntimeAssets.has(normalized)) return false;
-  if (normalized.includes("/source/") || normalized.includes("/transparent/")) return false;
-  return runtimeAssetExtensions.has(path.extname(relativePath).toLowerCase());
+  if (normalized.includes("/source/") || normalized.includes("/transparent/")) {
+    throw new Error(`Refusing to ship provenance asset in Pages artifact: ${normalized}`);
+  }
+  const ext = path.extname(normalized).toLowerCase();
+  if (!RUNTIME_ASSET_EXTENSIONS.has(ext)) {
+    throw new Error(`Refusing to ship non-runtime asset extension in Pages artifact: ${normalized}`);
+  }
 }
 
-function assertFieldGuideArtifact() {
-  for (const theme of ["cozy", "horror"]) {
+function assertFieldGuideArtifact(fieldGuide) {
+  for (const [theme, pages] of [
+    ["cozy", fieldGuide.cozyPages],
+    ["horror", fieldGuide.horrorPages],
+  ]) {
+    const plates = pages.filter((relPath) => relPath.startsWith(`assets/start-menu/field-guide/${theme}/`));
+    if (plates.length < 44) {
+      throw new Error(`Runtime allowlist is missing ${theme} field-guide plates (${plates.length}/44).`);
+    }
     const relativeDir = `assets/start-menu/field-guide/${theme}`;
     const absoluteDir = path.join(outputRoot, relativeDir);
-    const pageCount = fs.existsSync(absoluteDir)
-      ? fs.readdirSync(absoluteDir).filter((file) => runtimeAssetExtensions.has(path.extname(file).toLowerCase())).length
+    const copiedCount = fs.existsSync(absoluteDir)
+      ? fs.readdirSync(absoluteDir).filter((file) => RUNTIME_ASSET_EXTENSIONS.has(path.extname(file).toLowerCase())).length
       : 0;
-    if (pageCount < 44) {
-      throw new Error(`Pages artifact is missing ${theme} field-guide pages (${pageCount}/44 copied).`);
+    if (copiedCount < 44) {
+      throw new Error(`Pages artifact is missing ${theme} field-guide pages (${copiedCount}/44 copied).`);
     }
   }
 }
 
+const allowlist = collectRuntimeAssetAllowlist(repoRoot);
+if (allowlist.missing.length) {
+  throw new Error(`Runtime asset allowlist references missing files:\n- ${allowlist.missing.join("\n- ")}`);
+}
+
 resetOutput();
 [
-  "index.html",
-  "local-test-pages/game.html",
-  "local-test-pages/opening-vn.html",
-  "local-test-pages/start-menu.html",
+  ".nojekyll",
+  ...RUNTIME_HTML_FILES,
   "src/app-scripts.js",
   "src/field-guide-worker.js",
 ].forEach(copyFile);
-copyDirectory("styles");
-copyDirectory("dist");
-copyDirectory("assets", deployableAsset);
-assertFieldGuideArtifact();
+copyDirectory("styles", (relativePath) => path.extname(relativePath).toLowerCase() === ".css");
+copyDirectory("dist", (relativePath) => [".js", ".map"].includes(path.extname(relativePath).toLowerCase()));
+
+for (const assetPath of allowlist.assets) {
+  assertDeployableAsset(assetPath);
+  copyFile(assetPath);
+}
+
+assertFieldGuideArtifact(allowlist.fieldGuide);
 
 const deployedFiles = [];
 function collect(relativeDir = "") {
@@ -86,8 +97,11 @@ function collect(relativeDir = "") {
 }
 collect();
 const totalBytes = deployedFiles.reduce((sum, file) => sum + file.bytes, 0);
+fs.mkdirSync(path.dirname(manifestOutputPath), { recursive: true });
 fs.writeFileSync(
-  path.join(outputRoot, "deployment-manifest.json"),
+  manifestOutputPath,
   `${JSON.stringify({ generatedAt: new Date().toISOString(), fileCount: deployedFiles.length, totalBytes, files: deployedFiles }, null, 2)}\n`,
 );
-console.log(`Pages artifact built: ${deployedFiles.length} files, ${totalBytes.toLocaleString()} bytes.`);
+console.log(
+  `Pages artifact built: ${deployedFiles.length} files, ${totalBytes.toLocaleString()} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MiB). Manifest written to ${path.relative(repoRoot, manifestOutputPath)}.`,
+);

@@ -1,3 +1,6 @@
+(() => {
+"use strict";
+
 const beats = [
   {
     speaker: "SYSTEM",
@@ -337,10 +340,6 @@ const state = {
 };
 
 const visualBoards = {
-  cryo: {
-    src: "assets/ui/runtime/tutorial-cryo-awakening-diagram-transparent-v2.png",
-    alt: "Diagram of cryosleep thawing into greenhouse lab reorientation",
-  },
   greenArk: {
     id: "greenArk",
     src: "assets/opening-vn/runtime/green-ark-renewal-doc-v2.webp?v=position-1",
@@ -521,12 +520,16 @@ function scheduleDeferredOpeningImageWarmup() {
   window.setTimeout(warmQueue, 700);
 }
 
+function parentMessageTargetOrigin() {
+  return window.location.origin === "null" ? "*" : window.location.origin;
+}
+
 function signalOpeningReady() {
   if (openingReadySignaled || !isCampaignEmbedded()) return;
   openingReadySignaled = true;
   window.parent.postMessage(
     { type: OPENING_READY_MESSAGE, href: window.location.href },
-    window.location.origin,
+    parentMessageTargetOrigin(),
   );
 }
 
@@ -615,7 +618,7 @@ function queueVisualTransition(callback, delay) {
 
 function revealVisualDocument(board, token) {
   if (token !== visualTransitionToken) return;
-  const targetHref = new URL(board.src, window.location.href).href;
+  const targetHref = appUrl(board.src).href;
   if (visualImage.src !== targetHref) {
     visualImage.src = board.src;
   }
@@ -663,7 +666,7 @@ function updateVisualBoard(board) {
     return;
   }
 
-  const targetHref = new URL(board.src, window.location.href).href;
+  const targetHref = appUrl(board.src).href;
   const previousDesiredHref = desiredBoardHref;
   const wasHidden = paddockPreview.hidden;
   desiredBoardHref = targetHref;
@@ -777,10 +780,17 @@ function armVnSfx() {
 
 function goBack() {
   if (!canGoBack()) return;
+  if (state.phase === "complete" && tutorialCompletionDispatched) return;
   playVnSfx("back", { volume: 0.7 });
   state.lastAction = "back";
   state.skipConfirm = false;
   if (state.phase === "complete") {
+    if (tutorialCompleteNavigationTimer !== null) {
+      window.clearTimeout(tutorialCompleteNavigationTimer);
+      tutorialCompleteNavigationTimer = null;
+    }
+    tutorialCompletionDispatched = false;
+    sceneTransitionCurtain.classList.remove("is-completing");
     state.phase = "tutorial";
     state.tutorialIndex = tutorialBeats.length - 1;
     render();
@@ -806,6 +816,8 @@ function dispatchTutorialCompletion() {
   if (state.phase !== "complete" || tutorialCompletionDispatched) return false;
   tutorialCompletionDispatched = true;
   tutorialCompleteNavigationTimer = null;
+  if (nextButton) nextButton.disabled = true;
+  if (backButton) backButton.disabled = true;
   const targetUrl = appUrl(TUTORIAL_COMPLETE_TARGET_URL).href;
   window.dispatchEvent(new CustomEvent("food-animals:opening-vn:complete", {
     detail: { targetUrl },
@@ -813,7 +825,7 @@ function dispatchTutorialCompletion() {
   if (isCampaignEmbedded()) {
     window.parent.postMessage(
       { type: "food-animals:opening-vn:complete", targetUrl },
-      window.location.origin,
+      parentMessageTargetOrigin(),
     );
     return true;
   }
@@ -840,8 +852,7 @@ function completeTutorial() {
 
 function advance() {
   if (state.phase === "complete") {
-    tutorialCompletionDispatched = false;
-    scheduleTutorialCompletion(0);
+    if (!tutorialCompletionDispatched) scheduleTutorialCompletion(0);
     return;
   }
   playVnSfx("next", { volume: 0.7 });
@@ -918,14 +929,25 @@ window.addEventListener("pagehide", () => {
 });
 
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && state.phase === "complete" && !tutorialCompletionDispatched) {
-    scheduleTutorialCompletion(0);
+  if (!event.persisted || state.phase !== "complete") return;
+  if (tutorialCompletionDispatched) {
+    tutorialCompletionDispatched = false;
+    sceneTransitionCurtain.classList.remove("is-completing");
+    if (nextButton) nextButton.disabled = false;
+    if (backButton) backButton.disabled = false;
+    state.phase = "tutorial";
+    state.tutorialIndex = Math.max(0, tutorialBeats.length - 1);
+    render();
+    return;
   }
+  scheduleTutorialCompletion(0);
 });
 
 window.addEventListener("keydown", (event) => {
   armVnSfx();
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "Enter" || event.key === " ") {
+    if (event.target?.closest?.("button, a, input, select, textarea")) return;
     event.preventDefault();
     advance();
   }
@@ -1012,3 +1034,4 @@ window.advanceTime = () => {
 render();
 signalOpeningReadyWhenStable();
 scheduleDeferredOpeningImageWarmup();
+})();

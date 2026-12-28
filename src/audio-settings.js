@@ -9,6 +9,7 @@
   }
 
   function clampSetting(value, min, max, fallback) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") return fallback;
     const number = Number(value);
     if (!Number.isFinite(number)) return fallback;
     return clamp(number, min, max);
@@ -31,7 +32,7 @@
   function read(storageKey = STORAGE_KEY) {
     try {
       const settings = JSON.parse(window.localStorage.getItem(storageKey) || "{}");
-      return settings && typeof settings === "object" ? settings : {};
+      return settings && typeof settings === "object" && !Array.isArray(settings) ? settings : {};
     } catch {
       return {};
     }

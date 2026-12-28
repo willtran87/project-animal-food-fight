@@ -4,12 +4,23 @@ import path from "node:path";
 import { runtimeEntryGroups } from "./runtime-entry-groups.mjs";
 import { baseUrl, ensureServer, loadPlaywright, repoRoot } from "./visual-check-helpers.mjs";
 
-let source = runtimeEntryGroups.game.map(name => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join("\n");
-source = source.replace("window.__foodAnimals = {", `window.__illusionTest = {
+function assertReplace(text, target, replacement, label) {
+  const occurrences = text.split(target).length - 1;
+  assert.equal(occurrences, 1, `Expected 1 match for ${label} anchor in game source, found ${occurrences}`);
+  return text.replace(target, replacement);
+}
+
+let source = runtimeEntryGroups.game.map(name => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join(";\n");
+source = assertReplace(
+  source,
+  "window.__foodAnimals = {",
+  `window.__illusionTest = {
   drawFrame, gameLoop, contentBleedPhase, slotBackdropBleedPhase, getRuntimeSprite, getItemSprite,
   shouldRenderContinuously, requestDraw,
   counts: () => ({ drawCount, skippedDrawCount, lastRenderContinuous }),
-}; window.__foodAnimals = {`);
+}; window.__foodAnimals = {`,
+  "__foodAnimals test hook",
+);
 const output = path.join(repoRoot, "output/illusion-render-completion");
 fs.mkdirSync(output, { recursive: true });
 const server = await ensureServer();

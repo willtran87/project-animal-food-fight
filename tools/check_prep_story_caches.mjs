@@ -4,17 +4,38 @@ import path from "node:path";
 import { runtimeEntryGroups } from "./runtime-entry-groups.mjs";
 import { baseUrl, ensureServer, loadPlaywright, repoRoot } from "./visual-check-helpers.mjs";
 
-let source = runtimeEntryGroups.game.map((name) => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join("\n");
-source = source.replace("if (!prepRenderCache) return compute();", "if (!prepRenderCache || window.__prepTest?.bypass) return compute();");
-for (const name of ["collectOwnedRefs", "collectLooseItemRefs"]) {
-  source = source.replace(`function ${name}() {`, `function ${name}() { if (window.__prepTest) window.__prepTest.counts.${name}++;`);
+function assertReplace(text, target, replacement, label) {
+  const occurrences = text.split(target).length - 1;
+  assert.equal(occurrences, 1, `Expected 1 match for ${label} anchor in game source, found ${occurrences}`);
+  return text.replace(target, replacement);
 }
-source = source.replace("window.__foodAnimals = {", `window.__prepTest = {
+
+let source = runtimeEntryGroups.game.map((name) => fs.readFileSync(path.join(repoRoot, `src/${name}.js`), "utf8")).join(";\n");
+source = assertReplace(
+  source,
+  "if (!prepRenderCache) return compute();",
+  "if (!prepRenderCache || window.__prepTest?.bypass) return compute();",
+  "prepRenderCache bypass",
+);
+for (const name of ["collectOwnedRefs", "collectLooseItemRefs"]) {
+  source = assertReplace(
+    source,
+    `function ${name}() {`,
+    `function ${name}() { if (window.__prepTest) window.__prepTest.counts.${name}++;`,
+    `${name} counter hook`,
+  );
+}
+source = assertReplace(
+  source,
+  "window.__foodAnimals = {",
+  `window.__prepTest = {
   drawFrame, allOwnedRefs, allLooseItemRefs, themedGeneratedText, syncMobileStoryOverlay,
   mobileStoryUi, bypass: false, counts: { collectOwnedRefs: 0, collectLooseItemRefs: 0 },
   cache: () => prepRenderCache, textCache: generatedTextCache,
   coldText(value) { generatedTextCache.clear(); horrorTextReplacements = null; return themedGeneratedText(value); },
-}; window.__foodAnimals = {`);
+}; window.__foodAnimals = {`,
+  "__foodAnimals test hook",
+);
 const output = path.join(repoRoot, "output/prep-story-caches");
 fs.mkdirSync(output, { recursive: true });
 const server = await ensureServer();
