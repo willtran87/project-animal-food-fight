@@ -56,7 +56,7 @@ The runtime mapping in `game.js` is:
 Packaging commands:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-v1-transparent.png `
   --auto-key border `
@@ -87,7 +87,7 @@ python tools\slice_transparent_sprite_sheet.py `
 Packaging command:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-uncommon-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-uncommon-v1-transparent.png `
   --auto-key border `
@@ -131,7 +131,7 @@ The remaining animal attack particles were generated as two six-projectile sheet
 Packaging commands:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-missing-uncommon-rare-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-missing-uncommon-rare-v1-transparent.png `
   --auto-key border `
@@ -140,7 +140,7 @@ python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py
   --opaque-threshold 220 `
   --despill
 
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-missing-epic-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-missing-epic-v1-transparent.png `
   --auto-key border `
@@ -181,7 +181,7 @@ Pepper Prawn, Bagel Beaver, Shakshuka Shark, and Iceberg Oyster use a dedicated 
 Packaging commands:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-expanded-cast-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-expanded-cast-v1-transparent.png `
   --auto-key border `
@@ -218,7 +218,7 @@ The later roster additions Hot Chip Hamster, Benedict Lobster, Bao Bun Badger, S
 Packaging commands:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-dedicated-missing-current-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-dedicated-missing-current-v1-transparent.png `
   --auto-key border `
@@ -254,7 +254,7 @@ Caesar Salamander, Cucumber Cobra, Avocado Axolotl, Herb Hare, Caprese Capybara,
 Packaging commands:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\particles\source\food-attack-particles-fresh-garden-v1-chromakey.png `
   --out assets\particles\transparent\food-attack-particles-fresh-garden-v1-transparent.png `
   --auto-key border `

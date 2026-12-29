@@ -9,7 +9,7 @@ This folder proves the image-gen-to-transparent-sprite workflow:
 3. Remove the chroma key with:
 
 ```powershell
-python C:\Users\Will\.codex\skills\.system\imagegen\scripts\remove_chroma_key.py `
+python <path-to-imagegen>/scripts/remove_chroma_key.py `
   --input assets\sprites\source\toast-tortoise-evolution-v1-chromakey.png `
   --out assets\sprites\transparent\toast-tortoise-evolution-v1-transparent.png `
   --auto-key border `
