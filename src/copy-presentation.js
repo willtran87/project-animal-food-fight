@@ -10,12 +10,13 @@
     }
 
     function copyLookup(path, themeId = currentCopyThemeId()) {
-      const theme = COPY_THEMES[themeId];
+      const theme = Object.prototype.hasOwnProperty.call(COPY_THEMES, themeId) ? COPY_THEMES[themeId] : undefined;
       if (!theme) return undefined;
       const parts = Array.isArray(path) ? path : String(path || "").split(".");
       let value = theme;
       for (const part of parts) {
-        if (value === null || value === undefined || part === "") return undefined;
+        if (value === null || value === undefined || part === "" || typeof value !== "object") return undefined;
+        if (!Object.prototype.hasOwnProperty.call(value, part)) return undefined;
         value = value[part];
       }
       return value;
@@ -201,7 +202,8 @@
     }
 
     function themedArena(arena) {
-      const override = copyObject(["arenas", arena?.id], {});
+      if (!arena || typeof arena !== "object") return null;
+      const override = copyObject(["arenas", arena.id], {});
       const effects = override.effects || arena.effects || [];
       return {
         ...arena,

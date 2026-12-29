@@ -19,14 +19,24 @@
     return foes.reduce((best, next) => (distSq(unit, next) < distSq(unit, best) ? next : best), foes[0]);
   }
 
+  function isDecoyUnit(unit) {
+    return Boolean(unit?.isDecoy || unit?.decoySourceUid != null || unit?.itemDecoySourceUid != null);
+  }
+
+  function preferNonDecoys(units) {
+    const real = units.filter((unit) => !isDecoyUnit(unit));
+    return real.length ? real : units;
+  }
+
   function weakest(units) {
     const living = units.filter((unit) => !unit.dead);
     if (!living.length) return null;
-    return living.reduce((best, next) => (next.hp / next.maxHp < best.hp / best.maxHp ? next : best), living[0]);
+    const pool = preferNonDecoys(living);
+    return pool.reduce((best, next) => (next.hp / next.maxHp < best.hp / best.maxHp ? next : best), pool[0]);
   }
 
   function weakestDamaged(units) {
-    const damaged = units.filter((unit) => !unit.dead && unit.hp < unit.maxHp);
+    const damaged = units.filter((unit) => !unit.dead && !isDecoyUnit(unit) && unit.hp < unit.maxHp);
     return damaged.length ? weakest(damaged) : null;
   }
 
@@ -42,25 +52,40 @@
   function lowestShieldedAlly(units) {
     const living = units.filter((unit) => !unit.dead);
     if (!living.length) return null;
-    return living.reduce((best, next) => {
+    const pool = preferNonDecoys(living);
+    return pool.reduce((best, next) => {
       const bestShield = best.shield || 0;
       const nextShield = next.shield || 0;
       if (nextShield !== bestShield) return nextShield < bestShield ? next : best;
       return next.hp / next.maxHp < best.hp / best.maxHp ? next : best;
-    }, living[0]);
+    }, pool[0]);
   }
 
   function chooseTarget(unit, foes, options = {}) {
     const living = foes.filter((foe) => !foe.dead);
     if (!living.length) return null;
-    const taunting = living.filter((foe) => foe.taunt?.remaining > 0);
-    if (taunting.length) return nearest(unit, taunting);
+    const preferredLiving = preferNonDecoys(living);
     const frontCol = options.frontCol ?? 2;
     const backCol = options.backCol ?? 0;
-    const targetColumn = canAttackBackRow(unit, backCol) ? backmostOccupiedColumn(living, frontCol) : frontmostOccupiedColumn(living, backCol);
-    const candidates = living.filter((foe) => foe.col === targetColumn);
-    if (unit.ability === "execute" && !canAttackBackRow(unit, backCol)) return weakestEnemy(living);
-    return nearest(unit, candidates.length ? candidates : living);
+    const taunting = preferredLiving.filter((foe) => foe.taunt?.remaining > 0);
+    let chosen = null;
+    if (taunting.length) {
+      chosen = nearest(unit, taunting);
+    } else if (unit.ability === "execute" && !canAttackBackRow(unit, backCol)) {
+      chosen = weakestEnemy(preferredLiving);
+    } else {
+      const targetColumn = canAttackBackRow(unit, backCol)
+        ? backmostOccupiedColumn(preferredLiving, frontCol)
+        : frontmostOccupiedColumn(preferredLiving, backCol);
+      const candidates = preferredLiving.filter((foe) => foe.col === targetColumn);
+      chosen = nearest(unit, candidates.length ? candidates : preferredLiving);
+    }
+    if (!chosen) return null;
+    const guardianDecoy = living.find((foe) => (
+      foe.uid !== chosen.uid &&
+      (foe.decoySourceUid === chosen.uid || foe.itemDecoySourceUid === chosen.uid)
+    ));
+    return guardianDecoy || chosen;
   }
 
   function attackClockMultiplier(unit, options = {}) {
@@ -85,8 +110,10 @@
     chooseTarget,
     distSq,
     frontmostOccupiedColumn,
+    isDecoyUnit,
     lowestShieldedAlly,
     nearest,
+    preferNonDecoys,
     weakest,
     weakestDamaged,
     weakestEnemy,

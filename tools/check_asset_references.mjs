@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractFieldGuideAssetPaths } from "./runtime-asset-allowlist.mjs";
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(toolsDir, "..");
@@ -8,7 +9,7 @@ const scannedRoots = ["src", "styles", "local-test-pages"];
 const scannedFiles = ["index.html"];
 const scannedExtensions = new Set([".css", ".html", ".js"]);
 const assetPattern = /(?:^|["'(`=\s])((?:\.\.\/)?assets\/[^"'`)<>\s]+)(?=["'`)\s]|$)/g;
-const htmlRefPattern = /\b(?:href|src)=["']([^"']+)["']/gi;
+const htmlRefPattern = /\b(?:href|src|data-src)=["']([^"']+)["']/gi;
 
 function walk(dir) {
   const absDir = path.join(repoRoot, dir);
@@ -28,7 +29,12 @@ function stripUrlSuffix(value) {
 function normalizeRelative(value, sourceFile) {
   const withoutSuffix = stripUrlSuffix(value).replaceAll("\\", "/");
   if (!withoutSuffix || withoutSuffix.includes("${")) return null;
-  if (withoutSuffix.startsWith("assets/") || withoutSuffix.startsWith("src/") || withoutSuffix.startsWith("styles/")) {
+  if (
+    withoutSuffix.startsWith("assets/") ||
+    withoutSuffix.startsWith("src/") ||
+    withoutSuffix.startsWith("styles/") ||
+    withoutSuffix.startsWith("local-test-pages/")
+  ) {
     return withoutSuffix;
   }
   if (withoutSuffix.startsWith("../assets/")) {
@@ -74,6 +80,10 @@ function collectLiteralReferences(files) {
 
 const files = [...scannedFiles, ...scannedRoots.flatMap(walk)].filter((file, index, all) => all.indexOf(file) === index);
 const references = collectLiteralReferences(files);
+const fieldGuidePaths = extractFieldGuideAssetPaths(repoRoot);
+for (const relPath of fieldGuidePaths.all) {
+  addReference(references, "src/start-menu.js", 1, relPath);
+}
 
 const missing = [];
 for (const [relPath, refs] of references.entries()) {

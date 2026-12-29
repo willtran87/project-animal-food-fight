@@ -29,6 +29,9 @@
       const scaled = item[prop] * scale;
       item[prop] = Number.isInteger(item[prop]) ? Math.max(1, Math.round(scaled)) : Number(scaled.toFixed(4));
     });
+    if (typeof item.firstHitRedirectRechargeAt === "number" && item.firstHitRedirectRechargeAt > 0) {
+      item.firstHitRedirectRechargeAt = Math.max(4, Math.round(item.firstHitRedirectRechargeAt / scale));
+    }
     return item;
   }
 
@@ -46,11 +49,13 @@
 
   function makeUnitData(base, tier = 1, uid, options = {}) {
     const forms = base?.forms || [];
-    const form = forms[clamp(Math.floor(tier || 1) - 1, 0, Math.max(0, forms.length - 1))] || {};
-    const scaling = tierScaling(tier, options.tierScaling || []);
+    const maxTier = Math.max(1, forms.length || 4);
+    const normalizedTier = clamp(Math.floor(Number(tier) || 1), 1, maxTier);
+    const form = forms[clamp(normalizedTier - 1, 0, Math.max(0, forms.length - 1))] || {};
+    const scaling = tierScaling(normalizedTier, options.tierScaling || []);
     const hpScale = options.globalHpScale || 1;
-    const maxHp = Math.round((base?.hp || 1) * scaling.hp * hpScale);
-    const atk = Math.round((base?.atk || 1) * scaling.atk);
+    const maxHp = Math.max(1, Math.round((base?.hp || 1) * scaling.hp * hpScale));
+    const atk = Math.max(1, Math.round((base?.atk || 1) * scaling.atk));
     const abilityPower = Math.max(1, Math.round((base?.atk || 1) * scaling.ability));
     const random = options.random || Math.random;
     return {
@@ -69,7 +74,7 @@
       role: base.role,
       ability: base.ability || "front",
       abilityText: base.abilityText || "Front blockers",
-      tier,
+      tier: normalizedTier,
       hp: maxHp,
       maxHp,
       baseAtk: atk,
@@ -104,7 +109,11 @@
     if (item?.supportBonusPct) return { label: "SUP", value: pct(item.supportBonusPct) };
     if (item?.markDamagePct) return { label: "MARK", value: pct(item.markDamagePct) };
     if (item?.damageTakenPct) return { label: "RISK", value: pct(item.damageTakenPct) };
-    if (item?.selfHealPct) return { label: "HEAL", value: "3rd" };
+    if (item?.selfHealPct) {
+      const n = Math.max(1, Math.floor(item.everyNAttacks || 3));
+      const ordinal = n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
+      return { label: "HEAL", value: ordinal };
+    }
     if (item?.splashDamagePct) return { label: "AOE", value: `${Math.round(item.splashDamagePct * 100)}%` };
     if (item?.lateFightDamagePct) return { label: "LATE", value: pct(item.lateFightDamagePct) };
     if (item?.lowHpLifestealPct) return { label: "LOW", value: "HP" };

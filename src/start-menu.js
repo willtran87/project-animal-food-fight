@@ -1,3 +1,6 @@
+(() => {
+"use strict";
+
 const MENU_THEME_ALIASES = window.FoodAnimalsThemeAssets?.MENU_THEME_ALIASES || {
   cozy: "cozy",
   picnic: "cozy",
@@ -54,6 +57,7 @@ const state = {
   audio: {
     musicStarted: false,
     musicBlocked: false,
+    musicWanted: false,
   },
   rebootStaticReveal: false,
   menuLoadReveal: false,
@@ -301,6 +305,7 @@ const FIELD_GUIDE_CONTROL_ICONS = {
 
 const actions = Array.from(document.querySelectorAll(".menu-action"));
 const startMenu = document.querySelector(".start-menu");
+const menuStage = document.querySelector(".menu-stage");
 const lobLayer = document.querySelector(".food-lob-layer");
 const optionsPanel = document.querySelector(".options-panel");
 const runModePanel = document.querySelector(".run-mode-panel");
@@ -349,6 +354,15 @@ const activeLobs = [];
 const companionLobTimers = new Set();
 const chromaKeyImageCache = new Map();
 const warmedMenuImages = new Map();
+const fieldGuidePreloadCache = new Map();
+const FIELD_GUIDE_PRELOAD_LIMIT = 4;
+const titleLogo = document.querySelector(".title-logo");
+const horrorTitle = document.querySelector(".horror-title");
+const optionsActionButton = document.querySelector('[data-action="options"]');
+
+function motionReduced() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+}
 
 menuMusic.loop = true;
 menuMusic.preload = "auto";
@@ -385,6 +399,8 @@ function render() {
     "aria-label",
     state.theme === "horror" ? "Harvest Friends horror start menu" : "Harvest Friends start menu",
   );
+  titleLogo?.setAttribute("aria-hidden", String(state.theme === "horror"));
+  horrorTitle?.setAttribute("aria-hidden", String(state.theme !== "horror"));
 
   if (continueRunAction) continueRunAction.hidden = !state.activeRun;
   normalizeSelectedIndex();
@@ -424,6 +440,7 @@ function render() {
   renderPurgeGameDataButton();
   const fieldGuideVisible = state.fieldGuideOpen || state.fieldGuideClosing;
   fieldGuide.hidden = !fieldGuideVisible;
+  if (menuStage) menuStage.inert = fieldGuideVisible;
   fieldGuide.dataset.theme = state.theme;
   fieldGuide.classList.toggle("is-closing", state.fieldGuideClosing);
   fieldGuide.setAttribute(
@@ -490,10 +507,12 @@ function chooseAction(action) {
   }
 
   render();
+  if (action === "fieldGuide") {
+    fieldGuide?.querySelector('[data-guide-action="close"]')?.focus({ preventScroll: true });
+  }
 }
 
 function openRunModeSelect() {
-  clearActiveRun();
   clearFieldGuideCloseTimer();
   state.phase = "runMode";
   state.optionsOpen = false;
@@ -737,7 +756,16 @@ window.addEventListener("keydown", (event) => {
   ensureMenuMusicPlaying();
 
   if (state.startingGame) {
-    event.preventDefault();
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.body.dataset.campaignFrameReady === "true" && event.key === "Tab") {
+      if (event.shiftKey) return;
+      event.preventDefault();
+      focusCampaignFrameDocument();
+      return;
+    }
+    if (["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter", " ", "Escape", "w", "W", "a", "A", "s", "S", "d", "D"].includes(event.key)) {
+      event.preventDefault();
+    }
     return;
   }
 
@@ -805,6 +833,7 @@ window.addEventListener("keydown", (event) => {
       state.phase = "menu";
       playMenuSfx("ui-back");
       render();
+      optionsActionButton?.focus({ preventScroll: true });
     }
     return;
   }
@@ -818,6 +847,7 @@ window.addEventListener("keydown", (event) => {
     selectIndex(state.selectedIndex - 1);
     playMenuSfx("ui-hover", { volume: 0.45 });
   } else if (event.key === "Enter" || event.key === " ") {
+    if (event.target?.closest?.(".campaign-load-error")) return;
     event.preventDefault();
     chooseAction(visibleMenuActions()[state.selectedIndex]?.dataset.action);
   } else if (event.key === "Escape" && state.optionsOpen) {
@@ -840,9 +870,31 @@ window.addEventListener("blur", syncMenuAudioForWindowActivity);
 window.addEventListener("focus", syncMenuAudioForWindowActivity);
 window.addEventListener("pageshow", syncMenuAudioForWindowActivity);
 window.addEventListener("storage", (event) => {
-  if (![ACTIVE_RUN_STORAGE_KEY, GAME_COMPLETED_STORAGE_KEY, HORROR_MENU_UNLOCK_STORAGE_KEY, HORROR_REVEALED_STORAGE_KEY].includes(event.key)) return;
+  if (
+    event.key !== null &&
+    ![ACTIVE_RUN_STORAGE_KEY, GAME_COMPLETED_STORAGE_KEY, HORROR_MENU_UNLOCK_STORAGE_KEY, HORROR_REVEALED_STORAGE_KEY, SETTINGS_STORAGE_KEY].includes(event.key)
+  ) return;
+  if (campaignAudioMuted()) return;
+  const previousTheme = state.theme;
   state.activeRun = getActiveRun();
+  if (event.key === null || event.key === SETTINGS_STORAGE_KEY) {
+    loadSettings();
+  }
+  coerceLockedMenuState();
+  const selectedTrack = getSelectedMusicTrack();
+  if (currentMusicTrackId !== selectedTrack.id) {
+    setMusicTrack(selectedTrack.id, { persist: false });
+  } else {
+    updateMenuMusicVolume();
+  }
   render();
+  if (state.theme !== previousTheme) {
+    if (state.theme === "horror") {
+      clearActiveFoodLobs();
+    } else if (state.settings.motion) {
+      scheduleNextFoodLob(FOOD_LOB_SPAWN_DELAY.initial);
+    }
+  }
 });
 window.addEventListener("pageshow", () => {
   state.activeRun = getActiveRun();
@@ -1158,14 +1210,14 @@ function resolveFieldGuideImageSrc(page) {
 }
 
 function releaseFieldGuideAssets() {
-  if (!fieldGuideImage) return;
-  const hasImage = Boolean(fieldGuideImage.getAttribute("src"));
-  if (!hasImage && chromaKeyImageCache.size === 0) return;
-  fieldGuideImageLoadToken += 1;
-  fieldGuideImage.removeAttribute("src");
-  delete fieldGuideImage.dataset.pageKey;
-  delete fieldGuideImage.dataset.slug;
-  fieldGuideImage.dataset.chromaProcessing = "false";
+  fieldGuidePreloadCache.clear();
+  if (fieldGuideImage && fieldGuideImage.getAttribute("src")) {
+    fieldGuideImageLoadToken += 1;
+    fieldGuideImage.removeAttribute("src");
+    delete fieldGuideImage.dataset.pageKey;
+    delete fieldGuideImage.dataset.slug;
+    fieldGuideImage.dataset.chromaProcessing = "false";
+  }
   window.FoodAnimalsFieldGuideRuntime.clearResolvedImageCache(chromaKeyImageCache);
 }
 
@@ -1276,6 +1328,7 @@ function finishFieldGuideClose() {
 }
 
 window.addEventListener("pagehide", () => {
+  menuMusicPlayPromise = null;
   menuMusic.pause();
   window.FoodAnimalsAudioRuntime.pauseAll(menuSfx);
   clearStartTransitionTimers();
@@ -1335,13 +1388,24 @@ function closeFieldGuide() {
 
   function preloadFieldGuideNeighbors() {
     const pages = currentFieldGuidePages();
-    [-1, 0, 1].forEach((offset) => {
+    [-1, 1].forEach((offset) => {
       const page = pages[(state.fieldGuideIndex + offset + pages.length) % pages.length];
-      if (page.chromaKey) return;
+      if (!page?.src || page.chromaKey) return;
+      if (fieldGuidePreloadCache.has(page.src)) {
+        const cached = fieldGuidePreloadCache.get(page.src);
+        fieldGuidePreloadCache.delete(page.src);
+        fieldGuidePreloadCache.set(page.src, cached);
+        return;
+      }
       const img = new Image();
-    img.src = page.src;
-  });
-}
+      img.decoding = "async";
+      img.src = page.src;
+      fieldGuidePreloadCache.set(page.src, img);
+      while (fieldGuidePreloadCache.size > FIELD_GUIDE_PRELOAD_LIMIT) {
+        fieldGuidePreloadCache.delete(fieldGuidePreloadCache.keys().next().value);
+      }
+    });
+  }
 
 function maxActiveFoodLobs(width = window.innerWidth) {
   return window.FoodAnimalsFoodLobRuntime.maxActive(width, FOOD_LOB_MAX_ACTIVE);
@@ -1523,21 +1587,167 @@ function purgeGameData() {
   }
   try {
     window.sessionStorage.removeItem(MENU_REBOOT_STATIC_STORAGE_KEY);
+    window.sessionStorage.removeItem(MENU_RETURN_REVEAL_STORAGE_KEY);
   } catch {
     // Purging saved progression should still work when session storage is blocked.
   }
+  const previousTheme = state.theme;
   state.activeRun = null;
   state.purgeConfirm = false;
   coerceLockedMenuState();
   setMusicTrack(getSelectedMusicTrack().id);
   saveSettings();
+  if (state.theme !== previousTheme && state.theme !== "horror" && state.settings.motion && !campaignAudioMuted()) {
+    scheduleNextFoodLob(FOOD_LOB_SPAWN_DELAY.initial);
+  }
   return purged;
 }
 
-function markCampaignFrameReady(loadToken = campaignFrameLoadToken) {
+const CAMPAIGN_FRAME_LOAD_TIMEOUT_MS = 15000;
+const ALLOWED_CAMPAIGN_MODES = new Set(["story", "infinite", "endless", "arcade", "freeplay", "free-play"]);
+const ALLOWED_CAMPAIGN_THEMES = new Set(["cozy", "horror"]);
+const ALLOWED_CAMPAIGN_FROM = new Set(["opening-vn", "start-menu", "game"]);
+let campaignFrameLoadTimer = null;
+let cleanupCampaignFrameListeners = null;
+let activeCampaignLoadToken = null;
+
+function clearCampaignFrameLoadTimer() {
+  if (campaignFrameLoadTimer === null) return;
+  window.clearTimeout(campaignFrameLoadTimer);
+  campaignFrameLoadTimer = null;
+}
+
+function detachCampaignFrameListeners() {
+  if (typeof cleanupCampaignFrameListeners !== "function") return;
+  cleanupCampaignFrameListeners();
+  cleanupCampaignFrameListeners = null;
+}
+
+function restoreCampaignMenuImages() {
+  startMenu?.querySelectorAll("img[data-released-src]").forEach((image) => {
+    const src = image.dataset.releasedSrc;
+    delete image.dataset.releasedSrc;
+    if (src && !image.getAttribute("src")) image.setAttribute("src", src);
+  });
+}
+
+function showCampaignLoadError(message) {
+  let banner = document.querySelector(".campaign-load-error");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.className = "campaign-load-error";
+    banner.setAttribute("role", "alert");
+    banner.style.cssText = [
+      "position:fixed",
+      "inset:auto 50% 1.25rem auto",
+      "transform:translateX(50%)",
+      "z-index:10000",
+      "max-width:min(92vw,30rem)",
+      "padding:0.85rem 1rem",
+      "border:2px solid #7c2638",
+      "border-radius:10px",
+      "background:#fff8df",
+      "color:#241a19",
+      "font:600 14px/1.35 system-ui,sans-serif",
+      "box-shadow:0 12px 32px rgba(0,0,0,.35)",
+      "display:flex",
+      "align-items:center",
+      "gap:0.75rem",
+    ].join(";");
+    const text = document.createElement("span");
+    text.className = "campaign-load-error-text";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Dismiss";
+    close.style.cssText = "padding:0.35rem 0.65rem;font:inherit;cursor:pointer";
+    close.addEventListener("click", () => { hideCampaignLoadError(); });
+    banner.append(text, close);
+    document.body.appendChild(banner);
+  }
+  const textNode = banner.querySelector(".campaign-load-error-text");
+  if (textNode) textNode.textContent = message;
+  banner.hidden = false;
+  banner.style.display = "flex";
+}
+
+function hideCampaignLoadError() {
+  const banner = document.querySelector(".campaign-load-error");
+  if (!banner) return;
+  banner.hidden = true;
+  banner.style.display = "none";
+}
+
+function focusCampaignFrameDocument() {
+  if (!campaignFrame || campaignFrame.hidden) return;
+  try {
+    campaignFrame.focus?.({ preventScroll: true });
+    campaignFrame.contentWindow?.focus?.();
+    const doc = campaignFrame.contentDocument;
+    if (!doc) return;
+    const focusTarget =
+      doc.querySelector("#game") ||
+      doc.querySelector('[data-action="next"]:not([disabled])') ||
+      doc.querySelector("button:not([disabled]), [tabindex]:not([tabindex='-1'])");
+    focusTarget?.focus?.({ preventScroll: true });
+  } catch {
+    // Ignore cross-context focus errors.
+  }
+}
+
+function abortCampaignTargetLoad(reason = "load-error") {
+  clearCampaignFrameLoadTimer();
+  detachCampaignFrameListeners();
+  clearStartTransitionTimers();
+  clearCampaignMenuReleaseTimer();
+  campaignFrameLoadToken += 1;
+  activeCampaignLoadToken = null;
+  restoreCampaignMenuImages();
+  if (startMenu) startMenu.inert = false;
+  if (campaignFrame) {
+    campaignFrame.hidden = true;
+    try {
+      campaignFrame.src = "about:blank";
+    } catch {
+      campaignFrame.removeAttribute("src");
+    }
+  }
+  delete document.body.dataset.campaignScreen;
+  delete document.body.dataset.campaignFrameReady;
+  delete document.body.dataset.campaignAssetsReleased;
+  state.startingGame = false;
+  state.phase = "menu";
+  state.startTransitionPhase = "idle";
+  state.lastAction = `campaignLoadFailed:${reason}`;
+  if (!menuMusic.getAttribute("src")) {
+    currentMusicTrackId = null;
+    setMusicTrack(getSelectedMusicTrack().id);
+  } else {
+    ensureMenuMusicPlaying();
+  }
+  if (state.theme !== "horror" && state.settings.motion) {
+    scheduleNextFoodLob(FOOD_LOB_SPAWN_DELAY.initial);
+  }
+  render();
+  showCampaignLoadError("Could not load the game screen. Please try again.");
+  visibleMenuActions()[state.selectedIndex]?.focus({ preventScroll: true });
+}
+
+function markCampaignFrameReady(loadToken) {
+  if (loadToken == null || loadToken !== activeCampaignLoadToken || loadToken !== campaignFrameLoadToken) return;
+  if (!campaignFrame || campaignFrame.hidden || !document.body.dataset.campaignScreen) return;
+  clearCampaignFrameLoadTimer();
+  hideCampaignLoadError();
+  if (document.body.dataset.campaignFrameReady === "true") return;
   window.requestAnimationFrame(() => {
-    if (loadToken === campaignFrameLoadToken) {
+    if (
+      loadToken === activeCampaignLoadToken &&
+      loadToken === campaignFrameLoadToken &&
+      !campaignFrame.hidden &&
+      document.body.dataset.campaignScreen
+    ) {
       document.body.dataset.campaignFrameReady = "true";
+      if (startMenu) startMenu.inert = true;
+      focusCampaignFrameDocument();
       scheduleCampaignMenuRelease(loadToken);
     }
   });
@@ -1557,7 +1767,11 @@ function scheduleCampaignMenuRelease(loadToken) {
     clearActiveFoodLobs();
     releaseFieldGuideAssets();
     warmedMenuImages.clear();
-    startMenu.querySelectorAll("img[src]").forEach((image) => image.removeAttribute("src"));
+    startMenu.querySelectorAll("img[src]").forEach((image) => {
+      image.dataset.releasedSrc = image.getAttribute("src") || "";
+      image.removeAttribute("src");
+    });
+    menuMusicPlayPromise = null;
     menuMusic.pause();
     menuMusic.removeAttribute("src");
     menuMusic.load();
@@ -1572,35 +1786,120 @@ function pauseMenuAudioForCampaign() {
   window.FoodAnimalsAudioRuntime.pauseAll(menuSfx);
 }
 
+function sanitizeCampaignCompleteTargetUrl(rawTargetUrl) {
+  const target = appUrl(GAME_TARGET_BASE_URL);
+  if (typeof rawTargetUrl !== "string" || !rawTargetUrl) return target.href;
+  try {
+    const baseUrl = new URL(document.baseURI || window.location.href);
+    const parsed = new URL(rawTargetUrl, baseUrl);
+    if (!["http:", "https:", "file:"].includes(parsed.protocol)) return target.href;
+    if (parsed.protocol !== baseUrl.protocol) return target.href;
+    if (parsed.origin !== "null" && baseUrl.origin !== "null" && parsed.origin !== baseUrl.origin) return target.href;
+    ["from", "runMode", "run", "mode", "theme", "seed"].forEach((key) => {
+      const value = parsed.searchParams.get(key);
+      if (!value) return;
+      const normalized = value.trim().toLowerCase();
+      if ((key === "mode" || key === "runMode" || key === "run") && !ALLOWED_CAMPAIGN_MODES.has(normalized)) return;
+      if (key === "theme" && !ALLOWED_CAMPAIGN_THEMES.has(normalized)) return;
+      if (key === "from" && !ALLOWED_CAMPAIGN_FROM.has(normalized)) return;
+      target.searchParams.set(key, value);
+    });
+    return target.href;
+  } catch {
+    return target.href;
+  }
+}
+
 function openCampaignTarget(url, screen = "opening") {
   if (!campaignFrame) {
     window.location.href = url;
     return;
   }
+  hideCampaignLoadError();
   pauseMenuAudioForCampaign();
   clearCampaignMenuReleaseTimer();
+  clearCampaignFrameLoadTimer();
+  detachCampaignFrameListeners();
+  restoreCampaignMenuImages();
   const loadToken = ++campaignFrameLoadToken;
+  activeCampaignLoadToken = loadToken;
+  if (startMenu) startMenu.inert = false;
   delete document.body.dataset.campaignFrameReady;
   delete document.body.dataset.campaignAssetsReleased;
   document.body.dataset.campaignScreen = screen;
   campaignFrame.hidden = false;
-  campaignFrame.addEventListener("load", () => {
-    if (loadToken !== campaignFrameLoadToken) return;
+  const onLoad = () => {
+    if (loadToken !== activeCampaignLoadToken || loadToken !== campaignFrameLoadToken) return;
+    const isHttpOrigin = window.location.origin !== "null" && window.location.protocol !== "file:";
+    let doc = null;
+    let accessError = false;
+    try {
+      doc = campaignFrame.contentDocument;
+    } catch {
+      accessError = true;
+    }
+    if (accessError || !doc) {
+      detachCampaignFrameListeners();
+      if (isHttpOrigin) {
+        abortCampaignTargetLoad("network-error");
+        return;
+      }
+      markCampaignFrameReady(loadToken);
+      return;
+    }
+    let href = "";
+    try {
+      href = doc.location?.href || "";
+    } catch {
+      if (isHttpOrigin) {
+        detachCampaignFrameListeners();
+        abortCampaignTargetLoad("network-error");
+        return;
+      }
+    }
+    if (href === "about:blank") return;
+    detachCampaignFrameListeners();
+    const expectedSelector = screen === "opening" ? ".vn-shell" : "#game";
+    if (!doc.querySelector(expectedSelector)) {
+      abortCampaignTargetLoad("invalid-document");
+      return;
+    }
     markCampaignFrameReady(loadToken);
-  }, { once: true });
+  };
+  const onError = () => {
+    if (loadToken !== activeCampaignLoadToken || loadToken !== campaignFrameLoadToken) return;
+    detachCampaignFrameListeners();
+    abortCampaignTargetLoad("error");
+  };
+  cleanupCampaignFrameListeners = () => {
+    campaignFrame.removeEventListener("load", onLoad);
+    campaignFrame.removeEventListener("error", onError);
+  };
+  campaignFrame.addEventListener("load", onLoad);
+  campaignFrame.addEventListener("error", onError, { once: true });
+  campaignFrameLoadTimer = window.setTimeout(() => {
+    if (loadToken !== activeCampaignLoadToken || loadToken !== campaignFrameLoadToken || document.body.dataset.campaignFrameReady === "true") return;
+    detachCampaignFrameListeners();
+    abortCampaignTargetLoad("timeout");
+  }, CAMPAIGN_FRAME_LOAD_TIMEOUT_MS);
   campaignFrame.src = url;
 }
 
 window.addEventListener("message", (event) => {
-  if (!campaignFrame || event.source !== campaignFrame.contentWindow) return;
-  if (event.origin !== window.location.origin) return;
+  if (!campaignFrame || campaignFrame.hidden || activeCampaignLoadToken === null) return;
+  if (event.source !== campaignFrame.contentWindow) return;
+  const activeScreen = document.body.dataset.campaignScreen;
+  if (!activeScreen) return;
+  if (event.origin !== window.location.origin || (window.location.origin === "null" && event.origin === "null" && window.location.protocol !== "file:")) return;
   const data = event.data || {};
   if (data.type === "food-animals:opening-vn:ready") {
-    markCampaignFrameReady();
+    if (activeScreen !== "opening") return;
+    markCampaignFrameReady(activeCampaignLoadToken);
     return;
   }
   if (data.type !== "food-animals:opening-vn:complete") return;
-  openCampaignTarget(data.targetUrl || appUrl(GAME_TARGET_BASE_URL).href, "game");
+  if (activeScreen !== "opening") return;
+  openCampaignTarget(sanitizeCampaignCompleteTargetUrl(data.targetUrl), "game");
 });
 
 function clearActiveFoodLobs() {
@@ -1622,6 +1921,7 @@ function setStartMenuTheme(theme) {
   state.fieldGuideIndex = Math.min(state.fieldGuideIndex, currentFieldGuidePages().length - 1);
   resetFieldGuideView();
   coerceMusicTrackToTheme(state.theme);
+  setMusicTrack(state.settings.musicTrack);
   if (state.theme === "horror") {
     clearActiveFoodLobs();
   } else {
@@ -1641,7 +1941,7 @@ function clearFoodLobTimer() {
 
 function scheduleNextFoodLob(delay = randomBetween(FOOD_LOB_SPAWN_DELAY.min, FOOD_LOB_SPAWN_DELAY.max)) {
   clearFoodLobTimer();
-  if (!state.settings.motion || state.theme === "horror") return;
+  if (!state.settings.motion || state.theme === "horror" || motionReduced()) return;
   nextLobTimer = window.setTimeout(() => {
     spawnFoodLob({ automatic: true });
     if (state.settings.motion && activeLobs.length < maxActiveFoodLobs() && Math.random() < FOOD_LOB_COMPANION.chance) {
@@ -1656,7 +1956,7 @@ function scheduleNextFoodLob(delay = randomBetween(FOOD_LOB_SPAWN_DELAY.min, FOO
 }
 
 function spawnFoodLob(options = {}) {
-  if (!state.settings.motion || state.theme === "horror" || !lobLayer) return null;
+  if (!state.settings.motion || state.theme === "horror" || !lobLayer || (options.automatic && motionReduced())) return null;
 
   const bounds = lobLayer.getBoundingClientRect();
   const maxActive = maxActiveFoodLobs(bounds.width);
@@ -1723,9 +2023,7 @@ function clamp(value, min, max) {
 }
 
 function clampSetting(value, min, max, fallback) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.max(min, Math.min(max, number));
+  return window.FoodAnimalsAudioSettings.clampSetting(value, min, max, fallback);
 }
 
 function canUseLocalStorage() {
@@ -1839,14 +2137,15 @@ function getSelectedMusicTrack() {
     : getMusicTrack(defaultMusicTrackForTheme(state.theme));
 }
 
-function setMusicTrack(trackId) {
+function setMusicTrack(trackId, options = {}) {
+  const persist = options.persist !== false;
   const requestedTrack = getMusicTrack(trackId);
   const track = isMusicTrackAllowedForTheme(requestedTrack.id, state.theme)
     ? requestedTrack
     : getMusicTrack(defaultMusicTrackForTheme(state.theme));
   const wasPlaying = !menuMusic.paused || Boolean(menuMusicPlayPromise);
   state.settings.musicTrack = track.id;
-  saveSettings();
+  if (persist) saveSettings();
 
   if (currentMusicTrackId !== track.id) {
     menuMusicPlayPromise = null;
@@ -1869,42 +2168,69 @@ function setMusicTrack(trackId) {
 function updateMenuMusicVolume() {
   const volume = clamp01(state.settings.music / 10) * MENU_MUSIC_MAX_VOLUME;
   menuMusic.volume = volume;
-  if (volume === 0 && !menuMusic.paused) {
+  if (volume === 0) {
+    menuMusicPlayPromise = null;
     menuMusic.pause();
   }
 }
 
+function campaignAudioMuted() {
+  return Boolean(state.startingGame || (campaignFrame && !campaignFrame.hidden));
+}
+
 function ensureMenuMusicPlaying() {
+  if (campaignAudioMuted()) {
+    menuMusicPlayPromise = null;
+    menuMusic.pause();
+    return;
+  }
   updateMenuMusicVolume();
 
+  if (state.settings.music <= 0 || !menuMusic.getAttribute("src")) return;
+  state.audio.musicWanted = true;
+
   if (!window.FoodAnimalsAudioRuntime.isWindowActive()) {
-    if (!menuMusic.paused) menuMusic.pause();
+    menuMusicPlayPromise = null;
+    menuMusic.pause();
     return;
   }
 
-  if (state.settings.music <= 0 || !menuMusic.paused || menuMusicPlayPromise) return;
+  if (!menuMusic.paused || menuMusicPlayPromise) return;
 
-  menuMusicPlayPromise = menuMusic
+  const playPromise = menuMusic
     .play()
     .then(() => {
+      if (menuMusicPlayPromise !== playPromise) {
+        if (!menuMusicPlayPromise && !menuMusic.paused) {
+          menuMusic.pause();
+        }
+        return;
+      }
+      menuMusicPlayPromise = null;
+      if (campaignAudioMuted() || !window.FoodAnimalsAudioRuntime.isWindowActive() || state.settings.music <= 0) {
+        menuMusic.pause();
+        return;
+      }
       state.audio.musicStarted = true;
       state.audio.musicBlocked = false;
-      menuMusicPlayPromise = null;
     })
     .catch(() => {
+      if (menuMusicPlayPromise !== playPromise) return;
       state.audio.musicBlocked = true;
       menuMusicPlayPromise = null;
     });
+  menuMusicPlayPromise = playPromise;
 }
 
 function syncMenuAudioForWindowActivity() {
-  if (!window.FoodAnimalsAudioRuntime.isWindowActive()) {
+  if (campaignAudioMuted() || !window.FoodAnimalsAudioRuntime.isWindowActive()) {
+    menuMusicPlayPromise = null;
     menuMusic.pause();
     window.FoodAnimalsAudioRuntime.pauseAll(menuSfx);
     return;
   }
 
-  if (state.settings.music > 0 && (state.audio.musicStarted || state.audio.musicBlocked || menuMusicPlayPromise)) {
+  if (state.settings.music > 0 && (state.audio.musicWanted || state.audio.musicStarted || state.audio.musicBlocked || menuMusicPlayPromise)) {
     ensureMenuMusicPlaying();
   }
 }
@@ -2024,3 +2350,4 @@ beginMenuRebootStaticReveal();
 beginMenuLoadReveal();
 render();
 scheduleNextFoodLob(FOOD_LOB_SPAWN_DELAY.initial);
+})();

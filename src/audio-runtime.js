@@ -35,9 +35,12 @@
     if (!runtime) return false;
 
     let paused = false;
-    if (runtime.audio && !runtime.audio.paused) {
+    const hadPendingPlay = Boolean(runtime.playPromise);
+    runtime.playPromise = null;
+    if (runtime.audio) {
+      const wasActive = !runtime.audio.paused || hadPendingPlay;
       runtime.audio.pause();
-      paused = true;
+      if (wasActive) paused = true;
     }
 
     if (runtime.pools) {
@@ -57,6 +60,10 @@
   function release(runtime) {
     if (!runtime) return;
     pauseAll(runtime);
+    if (typeof runtime.unbindWindowActivity === "function") {
+      runtime.unbindWindowActivity();
+      runtime.unbindWindowActivity = null;
+    }
     if (runtime.audio) {
       runtime.audio.removeAttribute("src");
       runtime.audio.load?.();
@@ -72,6 +79,7 @@
     runtime.pools?.clear();
     runtime.next?.clear();
     runtime.playPromise = null;
+    runtime.blocked = false;
     runtime.lastMusicSyncOptions = null;
   }
 
@@ -107,6 +115,14 @@
     window.addEventListener("focus", handleActivityChange);
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("pageshow", handleActivityChange);
+    runtime.unbindWindowActivity = () => {
+      document.removeEventListener("visibilitychange", handleActivityChange);
+      window.removeEventListener("blur", handleActivityChange);
+      window.removeEventListener("focus", handleActivityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handleActivityChange);
+      runtime.windowAudioActivityBound = false;
+    };
     updateWindowActivity(runtime);
   }
 
@@ -124,7 +140,8 @@
     const volume = clamp01(options.volume ?? audio.volume);
     audio.volume = volume;
     if (volume <= 0 || options.enabled === false) {
-      if (!audio.paused) audio.pause();
+      runtime.playPromise = null;
+      audio.pause();
       return null;
     }
 
@@ -134,13 +151,24 @@
     const playPromise = audio
       .play()
       .then(() => {
-        runtime.blocked = false;
+        if (runtime.playPromise !== playPromise) {
+          if (!runtime.playPromise && !audio.paused) {
+            audio.pause();
+          }
+          return;
+        }
         runtime.playPromise = null;
+        if (!isWindowActive() || audio.volume <= 0 || runtime.lastMusicSyncOptions?.enabled === false) {
+          audio.pause();
+          return;
+        }
+        runtime.blocked = false;
         if (typeof options.onStarted === "function") options.onStarted(audio);
       })
       .catch((error) => {
-        runtime.blocked = true;
+        if (runtime.playPromise !== playPromise) return;
         runtime.playPromise = null;
+        runtime.blocked = true;
         if (typeof options.onBlocked === "function") options.onBlocked(error);
       });
 
@@ -149,9 +177,12 @@
   }
 
   function pauseForHiddenTab(runtime, hidden = document.hidden) {
-    if (!runtime?.audio) return false;
+    if (!runtime) return false;
     bindWindowActivity(runtime);
-    if (hidden || !isWindowActive()) return pauseAll(runtime);
+    if (hidden || !isWindowActive()) {
+      pauseAll(runtime);
+      return true;
+    }
     return false;
   }
 

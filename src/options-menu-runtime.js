@@ -8,7 +8,20 @@
   }
 
   function canOpen(state) {
-    if (state.activeStory || state.codexOpen || state.mergeCutscene || state.rebootTransition || state.finalVictoryTransition || state.shopReturnStaticTransition || state.phaseTransition) return false;
+    if (
+      state.activeStory ||
+      state.codexOpen ||
+      state.mergeCutscene ||
+      state.rebootTransition ||
+      state.menuRebootTransition ||
+      state.finalVictoryTransition ||
+      state.finalTabsStoryTransition ||
+      state.level10RevealCutscene ||
+      state.shopReturnStaticTransition ||
+      state.phaseTransition
+    ) {
+      return false;
+    }
     if (state.phase === "victoryCutscene") return false;
     return state.phase === "prep" || state.phase === "battle" || state.phase === "result";
   }
@@ -17,6 +30,7 @@
     state.optionsMenu.open = true;
     state.optionsMenu.selected = "resume";
     state.optionsMenu.dragSlider = null;
+    state.optionsMenu.exitWithoutSaveReady = false;
     state.selected = null;
     state.drag = null;
     state.hover = null;
@@ -24,6 +38,7 @@
 
   function close(state) {
     state.optionsMenu.dragSlider = null;
+    state.optionsMenu.exitWithoutSaveReady = false;
   }
 
   function sliderSetting(value) {

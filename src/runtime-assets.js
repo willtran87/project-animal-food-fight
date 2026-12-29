@@ -66,15 +66,18 @@
   }
 
   function alphaMetrics(image, cache, options = {}) {
-    const cacheKey = imageKey(image);
+    const threshold = options.threshold ?? 8;
+    const pad = options.pad ?? 2;
+    const baseKey = imageKey(image);
+    const cacheKey = threshold === 8 && pad === 2 ? baseKey : `${baseKey}:t=${threshold}:p=${pad}`;
     if (cache?.has(cacheKey)) return remember(cache, cacheKey, cache.get(cacheKey), options.maxEntries);
     const fallback = fallbackMetrics(image);
     if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return fallback;
 
     // Shipped bounds are verified against asset hashes at build time. Unknown art retains the scanner.
-    const path = String(cacheKey).split(/[?#]/)[0].match(/(?:^|\/)assets\/.*$/)?.[0].replace(/^\//, "");
+    const path = String(baseKey).split(/[?#]/)[0].match(/(?:^|\/)assets\/.*$/)?.[0].replace(/^\//, "");
     const baked = window.FoodAnimalsSpriteMetrics?.[path];
-    if (baked && (options.threshold ?? 8) === 8 && (options.pad ?? 2) === 2
+    if (baked && threshold === 8 && pad === 2
       && baked.width === image.naturalWidth && baked.height === image.naturalHeight) {
       return remember(cache, cacheKey, { x: baked.x, y: baked.y, w: baked.w, h: baked.h }, options.maxEntries);
     }
@@ -84,9 +87,9 @@
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
       const px = canvas.getContext("2d", { willReadFrequently: true });
+      if (!px) return fallback;
       px.drawImage(image, 0, 0);
       const { data, width, height } = px.getImageData(0, 0, canvas.width, canvas.height);
-      const threshold = options.threshold ?? 8;
       let minX = width;
       let minY = height;
       let maxX = -1;
@@ -104,7 +107,6 @@
         remember(cache, cacheKey, fallback, options.maxEntries);
         return fallback;
       }
-      const pad = options.pad ?? 2;
       const metrics = {
         x: Math.max(0, minX - pad),
         y: Math.max(0, minY - pad),
@@ -129,6 +131,7 @@
     const mask = document.createElement("canvas");
     mask.width = mask.height = size + pad * 2;
     const mx = mask.getContext("2d");
+    if (!mx) return null;
     if (crop) mx.drawImage(image, crop.x, crop.y, crop.w, crop.h, pad, pad, size, size);
     else mx.drawImage(image, pad, pad, size, size);
     mx.globalCompositeOperation = "source-in";
@@ -137,6 +140,7 @@
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = mask.width;
     const ox = canvas.getContext("2d");
+    if (!ox) return null;
     // Build an alpha silhouette once, not a per-frame blur or pixel readback.
     for (const distance of [7, 4]) {
       for (let step = 0; step < 8; step++) {
@@ -150,7 +154,9 @@
         ox.globalCompositeOperation = "source-over";
       }
     }
-    canvas.addEventListener("contextlost", () => cache.delete(key));
+    canvas.addEventListener("contextlost", () => {
+      if (cache.get(key)?.canvas === canvas) cache.delete(key);
+    });
     return remember(cache, key, { canvas, size, pad }, options.maxEntries || 64);
   }
 

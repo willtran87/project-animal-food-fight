@@ -334,11 +334,9 @@
 
   function pauseRendering() {
     renderRecovery.paused = true;
-    state.drag = null;
     state.hover = null;
     state.pointer = null;
-    activeCanvasPointerId = null;
-    teamIntelView.drag = null;
+    cancelActivePointerInteraction(null, { silent: true });
     if (!renderRecoveryUi) {
       renderRecoveryUi = document.createElement("div");
       renderRecoveryUi.className = "render-recovery";
@@ -358,6 +356,7 @@
     }
     renderRecoveryUi.hidden = false;
     renderRecoveryUi.querySelector("[data-render-retry]").disabled = lostRenderSurfaces.size > 0;
+    syncMobileStoryOverlay();
   }
 
   function invalidateRenderSurfaces() {
@@ -385,6 +384,7 @@
       invalidateRenderSurfaces();
       renderRecovery.paused = false;
       state.lastTime = performance.now();
+      syncMobileStoryOverlay();
       drawFrame();
       requestDraw();
     } catch (error) {
@@ -428,7 +428,7 @@
       const team = accessibleUnitNames(state.board);
       const shop = (state.shop || []).filter(Boolean).map((entry) => entryLabel(entry)).join(", ");
       parts.push(team ? `Team: ${team}.` : "Team is empty.");
-      if (shop) parts.push(`Shop: ${shop}.`);
+      if (shop) parts.push(`${realityBroken() ? "Scan" : "Shop"}: ${shop}.`);
     } else if (state.phase === "battle" && state.battle) {
       const allies = state.battle.allies.filter((unit) => !unit.dead).length;
       const enemies = state.battle.enemies.filter((unit) => !unit.dead).length;
@@ -669,16 +669,16 @@
   }
 
   const buttons = {
-    shopUpgrade: { x: 650, y: 4, w: 112, h: 52, label: "Upgrade", icon: "^", signSrc: "assets/ui/runtime/chalk-sign-upgrade-v1.webp" },
-    roll: { x: 775, y: 4, w: 112, h: 52, label: "Roll", icon: "R", signSrc: "assets/ui/runtime/chalk-sign-reroll-v1.webp" },
-    battle: { x: 900, y: 4, w: 112, h: 52, label: "Battle", icon: ">", signSrc: "assets/ui/runtime/chalk-sign-battle-v1.webp" },
-    battleSpeed: { x: 812, y: 4, w: 126, h: 52, label: "Speed 1x", icon: ">>", signSrc: BATTLE_SPEED_CHALK_SRC, chalkMode: "speed" },
-    next: { x: 812, y: 4, w: 150, h: 52, label: "Next", icon: ">" },
-    reward0: { x: 718, y: 358, w: 268, h: 50, label: "Reward", icon: "" },
-    reward1: { x: 718, y: 418, w: 268, h: 50, label: "Reward", icon: "" },
-    reward2: { x: 718, y: 478, w: 268, h: 50, label: "Reward", icon: "" },
-    sell: { x: 906, y: 390, w: 92, h: 28, label: "Sell", icon: "" },
-    detach: { x: 906, y: 422, w: 92, h: 28, label: "Detach", icon: "" },
+    shopUpgrade: { id: "shopUpgrade", x: 650, y: 4, w: 112, h: 52, label: "Upgrade", icon: "^", signSrc: "assets/ui/runtime/chalk-sign-upgrade-v1.webp" },
+    roll: { id: "roll", x: 775, y: 4, w: 112, h: 52, label: "Roll", icon: "R", signSrc: "assets/ui/runtime/chalk-sign-reroll-v1.webp" },
+    battle: { id: "battle", x: 900, y: 4, w: 112, h: 52, label: "Battle", icon: ">", signSrc: "assets/ui/runtime/chalk-sign-battle-v1.webp" },
+    battleSpeed: { id: "battleSpeed", x: 812, y: 4, w: 126, h: 52, label: "Speed 1x", icon: ">>", signSrc: BATTLE_SPEED_CHALK_SRC, chalkMode: "speed" },
+    next: { id: "next", x: 812, y: 4, w: 150, h: 52, label: "Next", icon: ">" },
+    reward0: { id: "reward0", x: 718, y: 358, w: 268, h: 50, label: "Reward", icon: "" },
+    reward1: { id: "reward1", x: 718, y: 418, w: 268, h: 50, label: "Reward", icon: "" },
+    reward2: { id: "reward2", x: 718, y: 478, w: 268, h: 50, label: "Reward", icon: "" },
+    sell: { id: "sell", x: 906, y: 390, w: 92, h: 28, label: "Sell", icon: "" },
+    detach: { id: "detach", x: 906, y: 422, w: 92, h: 28, label: "Detach", icon: "" },
   };
 
   const economyEnemyData = window.FoodAnimalsEconomyEnemyData;
@@ -810,6 +810,7 @@
       filter: "all",
       frameIndex: -1,
       logScrollOffset: 0,
+      participantScrollOffset: 0,
       focusedEventSeq: null,
       eventTypeFilters: { damage: true, support: true, ko: true, control: true },
       bigMomentsOnly: false,
@@ -859,7 +860,6 @@
   let activeCanvasPointerId = null;
   const teamIntelView = { offset: 0, maxScroll: 0, viewport: null, track: null, thumb: null, drag: null };
   let lastSilentSnapshotFingerprint = "";
-  let lastActiveRunSaveJson = "";
   let pendingMergeCutsceneCommit = null;
   let attackProjectileSequence = 0;
 
@@ -942,7 +942,14 @@
     const track = currentGameMusicTrack();
     const volume = gameMusicVolume();
     const syncKey = `${track?.id || ""}|${track?.src || ""}|${volume.toFixed(4)}|${gameMusic.armed ? "armed" : "idle"}`;
-    const needsResume = Boolean(gameMusic.armed && volume > 0 && gameMusic.audio?.paused && !gameMusic.playPromise);
+    const needsResume = Boolean(
+      gameMusic.armed &&
+      !gameMusic.blocked &&
+      volume > 0 &&
+      gameMusic.audio?.paused &&
+      !gameMusic.playPromise &&
+      window.FoodAnimalsAudioRuntime.isWindowActive(),
+    );
     if (gameMusic.lastSyncKey === syncKey && !needsResume) return null;
     gameMusic.lastSyncKey = syncKey;
     window.FoodAnimalsAudioRuntime.syncMusic(gameMusic, {
@@ -953,6 +960,7 @@
 
   function armGameMusic() {
     gameMusic.armed = true;
+    gameMusic.blocked = false;
     syncGameMusic();
   }
 
@@ -1050,6 +1058,8 @@
   let arenaPanelFontRevision = 0;
   document.fonts?.addEventListener("loadingdone", () => {
     arenaPanelFontRevision += 1;
+    codexFilterLayoutMemoKey = null;
+    codexFilterLayoutMemo = null;
     textMeasureCache.clear();
     wrappedTextCache.clear();
     requestDraw();
@@ -1133,28 +1143,42 @@
 
   function currentGameRoute() {
     const url = new URL(window.location.href);
-    url.searchParams.delete("embed");
-    url.searchParams.delete("screen");
-    url.searchParams.delete("continue");
-    url.searchParams.delete("from");
-    url.searchParams.delete("probe");
-    if (realityBroken()) {
-      url.searchParams.set("theme", "horror");
-    } else {
-      url.searchParams.delete("theme");
+    const params = new URLSearchParams();
+    const seed = url.searchParams.get("seed");
+    if (seed) params.set("seed", seed);
+    if (isInfiniteMode()) params.set("runMode", "infinite");
+    if (realityBroken()) params.set("theme", "horror");
+    const query = params.toString();
+    return `${url.pathname.split("/").pop()}${query ? `?${query}` : ""}`;
+  }
+
+  function hasExplicitHarnessRoute() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("embed") === "opening-vn") return true;
+      return Boolean(
+        routeParam("screen") ||
+        routeParam("scene") ||
+        window.FoodAnimalsRouteHarness.smokeScenario() ||
+        routeParam("story") ||
+        routeParam("conversation") ||
+        routeParam("id"),
+      );
+    } catch {
+      return false;
     }
-    return `${url.pathname.split("/").pop()}${url.search}${url.hash}`;
   }
 
   function shouldMarkActiveRunRoute() {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("embed") === "opening-vn") return false;
-      if (params.get("screen") === "opening-tutorial-shop") return false;
-      return true;
-    } catch {
-      return true;
-    }
+    return !hasExplicitHarnessRoute();
+  }
+
+  function hasMenuNavigationTransition() {
+    return Boolean(
+      state.menuRebootTransition ||
+      window.FoodAnimalsResultRuntime.shopReturnTransitionNavigatesToMenu(state.shopReturnStaticTransition) ||
+      window.FoodAnimalsResultRuntime.rebootTransitionNavigatesToMenu(state.rebootTransition),
+    );
   }
 
   const RUN_SNAPSHOT_KEYS = [
@@ -1218,10 +1242,11 @@
 
   function createRunSnapshot() {
     syncRngState();
-    const result = state.lastIncome?.result || state.lastCombatLedger?.result || state.postCombatBattle?.result || null;
+    const hasLedger = Boolean(state.lastCombatLedger);
+    const result = state.lastCombatLedger?.result || null;
     const heartDamage = Math.max(0, Math.round(state.lastCombatLedger?.heartDamage || 0));
     const snapshot = {
-      version: 1,
+      version: ACTIVE_RUN_SAVE_VERSION,
       unitSeq,
       runSeed: rngState.seed,
       rngCalls: rngState.calls,
@@ -1232,6 +1257,12 @@
       if (RUN_SNAPSHOT_COMPACT_KEYS.has(key)) return;
       snapshot.state[key] = cloneRunValue(state[key]);
     });
+    if (window.FoodAnimalsResultRuntime.shopReturnTransitionNavigatesToMenu(snapshot.state.shopReturnStaticTransition)) {
+      snapshot.state.shopReturnStaticTransition = null;
+    }
+    if (window.FoodAnimalsResultRuntime.rebootTransitionNavigatesToMenu(snapshot.state.rebootTransition)) {
+      snapshot.state.rebootTransition = null;
+    }
     snapshot.state.selected = null;
     snapshot.state.hover = null;
     snapshot.state.pointer = null;
@@ -1239,13 +1270,19 @@
     snapshot.state.drag = null;
     snapshot.state.battle = null;
     snapshot.state.postCombatBattle = null;
-    snapshot.state.lastCombatLedger = result
-      ? { result, heartDamage, units: {}, events: [], frames: [] }
+    snapshot.state.combatLedgerReview = window.FoodAnimalsCombatLedgerRuntime.defaultReviewState();
+    snapshot.state.lastCombatLedger = hasLedger && result
+      ? { result, heartDamage, compacted: true, units: {}, events: [], frames: [] }
       : null;
     if (snapshot.state.phase === "battle") {
       snapshot.state.phase = "prep";
       snapshot.state.message = "Battle interrupted";
       snapshot.state.arenaPrepBuff = cloneRunValue(state.battle?.arenaPrepBuff || null);
+      if (state.battle?.preBattlePrepState) {
+        snapshot.state.freeRolls = Math.max(0, Math.floor(Number(state.battle.preBattlePrepState.freeRolls) || 0));
+        snapshot.state.rollsThisRound = Math.max(0, Math.floor(Number(state.battle.preBattlePrepState.rollsThisRound) || 0));
+        snapshot.state.arenaHoldNotice = cloneRunValue(state.battle.preBattlePrepState.arenaHoldNotice || null);
+      }
     }
     snapshot.state.codexOpen = false;
     snapshot.state.optionsMenu = { open: false, selected: "resume", savedAt: snapshot.savedAt, dragSlider: null };
@@ -1259,48 +1296,146 @@
   }
 
   function maxUidInValue(value) {
-    if (!value || typeof value !== "object") return 0;
-    let max = Number.isFinite(value.uid) ? value.uid : 0;
-    if (Array.isArray(value)) {
-      value.forEach((entry) => {
-        max = Math.max(max, maxUidInValue(entry));
-      });
-      return max;
-    }
-    Object.values(value).forEach((entry) => {
-      max = Math.max(max, maxUidInValue(entry));
+    return window.FoodAnimalsRunStorage.maxUidInValue(value);
+  }
+
+  let cachedValidUnitIds = null;
+  let cachedValidItemIds = null;
+
+  function isValidRestoredState(restored) {
+    if (!cachedValidUnitIds) cachedValidUnitIds = new Set(CATALOG.map((unit) => unit.id));
+    if (!cachedValidItemIds) cachedValidItemIds = new Set(ITEMS.map((item) => item.id));
+    return window.FoodAnimalsRunStorage.isValidSnapshotState(restored, {
+      boardLength: boardSlots.length,
+      benchLength: benchSlots.length,
+      itemBenchLength: itemBenchSlots.length,
+      drinkLength: drinkSlots.length,
+      shopLength: shopSlots.length,
+      validUnitIds: cachedValidUnitIds,
+      validItemIds: cachedValidItemIds,
     });
-    return max;
   }
 
   function restoreRunSnapshot(snapshot) {
-    if (!snapshot?.state || typeof snapshot.state !== "object") return false;
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return false;
+    if (snapshot.version != null && snapshot.version !== ACTIVE_RUN_SAVE_VERSION) return false;
+    if (!snapshot.state || typeof snapshot.state !== "object" || Array.isArray(snapshot.state)) return false;
     const restored = cloneRunValue(snapshot.state);
-    Object.assign(state, restored);
+    if (!isValidRestoredState(restored)) return false;
+    const restoreDefaults = {
+      runMode: "story",
+      runConcluded: false,
+      endingPending: false,
+      message: "Run loaded",
+      battle: null,
+      postCombatBattle: null,
+      keepArenaNextRound: false,
+      arenaHoldNotice: null,
+      arenaScout: null,
+      arenaPrepBuff: null,
+      enemyPreview: null,
+      rewardChoices: [],
+      lastCombatLedger: null,
+      freeRolls: 0,
+      rollsThisRound: 0,
+      nextShopUpgradeDiscountGold: 0,
+      winStreak: 0,
+      lossStreak: 0,
+      lastIncome: null,
+      itemDiscountUsed: false,
+      battleSpeedIndex: 0,
+      realityBroken: false,
+      realityOverride: null,
+      realityBreakTimer: 0,
+      postGiraffeHorrorTransition: null,
+      level10RevealCutscene: null,
+      shopReturnStaticTransition: null,
+      rebootTransition: null,
+      finalTabsStoryTransition: null,
+      finalVictoryTransition: null,
+      victoryCutscene: null,
+      activeStory: null,
+      seenStoryMilestones: [],
+      log: [],
+    };
+    RUN_SNAPSHOT_KEYS.forEach((key) => {
+      if (Object.prototype.hasOwnProperty.call(restored, key)) {
+        state[key] = restored[key];
+      } else if (Object.prototype.hasOwnProperty.call(restoreDefaults, key)) {
+        state[key] = cloneRunValue(restoreDefaults[key]);
+      }
+    });
     state.log = Array.isArray(state.log) ? state.log.slice(0, RUN_LOG_LIMIT) : [];
-    state.runMode = normalizeRunMode(state.runMode);
+    state.seenStoryMilestones = Array.isArray(state.seenStoryMilestones) ? state.seenStoryMilestones : [];
+    state.rewardChoices = Array.isArray(state.rewardChoices) ? state.rewardChoices : [];
+    state.runMode = normalizeRunMode(restored.runMode);
     state.endingPending = restored.endingPending === true;
+    if (
+      state.lastCombatLedger &&
+      typeof state.lastCombatLedger === "object" &&
+      !state.lastCombatLedger.compacted &&
+      !state.lastCombatLedger.ally &&
+      (!Array.isArray(state.lastCombatLedger.frames) || state.lastCombatLedger.frames.length === 0) &&
+      (!Array.isArray(state.lastCombatLedger.events) || state.lastCombatLedger.events.length === 0)
+    ) {
+      state.lastCombatLedger.compacted = true;
+    }
+    state.combatLedgerReview = {
+      participantScrollOffset: 0,
+      ...window.FoodAnimalsCombatLedgerRuntime.defaultReviewState(),
+    };
+    state.battle = null;
+    state.postCombatBattle = null;
+    state.phaseTransition = null;
+    state.menuRebootTransition = null;
+    state.modalTransitions = {};
+    state.particles = [];
+    state.selected = null;
+    state.codexOpen = false;
     state.optionsMenu = { open: false, selected: "resume", savedAt: snapshot.savedAt || null, dragSlider: null };
     state.pointer = null;
     state.hover = null;
     state.tooltipTargets = [];
     state.drag = null;
     state.mergeCutscene = null;
+    state.shopSlotTransitions = Array(shopSlots.length).fill(null);
+    activeCanvasPointerId = null;
+    teamIntelView.drag = null;
+    ledgerParticipantScrollDrag = null;
     pendingMergeCutsceneCommit = null;
     pendingMergeCutsceneQueue = [];
+    lastSilentSnapshotFingerprint = "";
     if (state.codexPreview) state.codexPreview.dragging = false;
-    rngState = rngRuntime.createState(state.runSeed || snapshot.runSeed || rngState.seed, state.rngCalls);
+    rngState = rngRuntime.createState(restored.runSeed || snapshot.runSeed || rngState.seed, restored.rngCalls ?? snapshot.rngCalls ?? 0);
     syncRngState();
-    unitSeq = Math.max(Number(snapshot.unitSeq) || 1, maxUidInValue(restored) + 1);
+    const savedSeq = Number.isSafeInteger(snapshot.unitSeq) && snapshot.unitSeq > 0 && snapshot.unitSeq <= 1e12 ? snapshot.unitSeq : 1;
+    unitSeq = Math.max(savedSeq, maxUidInValue(restored) + 1);
     state.message = state.message || "Run loaded";
+    if (window.FoodAnimalsResultRuntime.shopReturnTransitionNavigatesToMenu(state.shopReturnStaticTransition)) {
+      state.shopReturnStaticTransition = null;
+    }
+    if (window.FoodAnimalsResultRuntime.rebootTransitionNavigatesToMenu(state.rebootTransition)) {
+      state.rebootTransition = null;
+    }
     const shopReturn = state.shopReturnStaticTransition;
     if (state.phase === "prep" && ["cozyRewardReturn", "horrorRewardReturn"].includes(shopReturn?.source)) {
       // Older saves captured prep before the return transition marked its switch.
       shopReturn.screenChanged = true;
       shopReturn.rewardParticles = [];
     }
+    if (
+      state.enemyPreview != null &&
+      (typeof state.enemyPreview !== "object" ||
+        Array.isArray(state.enemyPreview) ||
+        !Number.isFinite(state.enemyPreview.round) ||
+        !Array.isArray(state.enemyPreview.units) ||
+        state.enemyPreview.units.some((unit) => !unit || typeof unit !== "object" || Array.isArray(unit) || typeof unit.typeId !== "string") ||
+        (state.enemyPreview.drinks != null && !Array.isArray(state.enemyPreview.drinks)))
+    ) {
+      state.enemyPreview = null;
+    }
     if (!state.endingPending) {
-      ensureEnemyPreview();
+      if (state.phase === "prep") ensureEnemyPreview();
       resolveItemMerges();
       resolveMerges();
     }
@@ -1342,7 +1477,7 @@
 
   function saveCurrentRun(options = {}) {
     if (state.runConcluded && !state.endingPending) return false;
-    if (state.menuRebootTransition) return false;
+    if (hasMenuNavigationTransition()) return false;
     let snapshot = null;
     try {
       snapshot = createRunSnapshot();
@@ -1358,7 +1493,10 @@
     const saved = writeActiveRunRecord(snapshot);
     if (saved) {
       lastSilentSnapshotFingerprint = fingerprint;
-      if (state.optionsMenu) state.optionsMenu.savedAt = snapshot.savedAt;
+      if (state.optionsMenu) {
+        state.optionsMenu.savedAt = snapshot.savedAt;
+        state.optionsMenu.exitWithoutSaveReady = false;
+      }
       if (!options.silent && options.message !== false) state.message = "Run saved";
       if (!options.silent) playGameSfx("ui-confirm", { volume: 0.54 });
     } else if (!options.silent) {
@@ -1374,6 +1512,7 @@
 
   function updateRunAutosave(dt) {
     if (state.runConcluded && !state.endingPending) return;
+    if (hasMenuNavigationTransition()) return;
     if (!shouldMarkActiveRunRoute()) return;
     if (state.phase === "battle") return;
     activeRunAutosaveTimer += dt;
@@ -1392,6 +1531,7 @@
   }
 
   function clearActiveRunRoute() {
+    lastSilentSnapshotFingerprint = "";
     window.FoodAnimalsRunStorage.clear(ACTIVE_RUN_STORAGE_KEY);
   }
 
@@ -1423,7 +1563,7 @@
   }
 
   function mainMenuUrl() {
-    return new URL("../", window.location.href).href;
+    return new URL("./", document.baseURI || window.location.href).href;
   }
 
   function markMenuRebootStaticReveal() {
@@ -1480,14 +1620,38 @@
   }
 
   function exitToMainMenuWithSave() {
-    if (!state.runConcluded && !saveCurrentRun({ message: false })) return false;
-    state.optionsMenu.open = false;
-    return startShopReturnTransitionOverlay({
-      source: "normalMenuReturn",
-      message: state.runConcluded ? "Returning to menu" : "Run saved - returning to menu",
-    });
+    const closeMenuForExit = () => {
+      cancelActivePointerInteraction(null, { silent: true });
+      delete state.modalTransitions.options;
+      state.optionsMenu.exitWithoutSaveReady = false;
+      state.optionsMenu.open = false;
+    };
+    if (state.runConcluded || !shouldMarkActiveRunRoute()) {
+      closeMenuForExit();
+      return startShopReturnTransitionOverlay({
+        source: "normalMenuReturn",
+        message: "Returning to menu",
+      });
+    }
+    if (saveCurrentRun({ message: false })) {
+      closeMenuForExit();
+      return startShopReturnTransitionOverlay({
+        source: "normalMenuReturn",
+        message: "Run saved - returning to menu",
+      });
+    }
+    if (state.optionsMenu.exitWithoutSaveReady) {
+      closeMenuForExit();
+      return startShopReturnTransitionOverlay({
+        source: "normalMenuReturn",
+        message: "Returning without save",
+      });
+    }
+    state.optionsMenu.exitWithoutSaveReady = true;
+    return false;
   }
   const backgroundImageCache = new Map();
+  const backgroundImageFailures = new Map();
   let unitSeq = 1;
 
   function randInt(max) {
@@ -1546,6 +1710,17 @@
     });
   }
 
+  function codexItemFor(itemId = "sunny_side_egg", tier = 1) {
+    const item = itemInfo(itemId);
+    const data = window.FoodAnimalsCatalogRuntime.makeItemData(item, tier, undefined, {
+      maxTier: MAX_ITEM_TIER,
+      scaling: ITEM_TIER_SCALING,
+      scalableProps: ITEM_SCALABLE_PROPS,
+    });
+    delete data.uid;
+    return data;
+  }
+
   function cloneItem(item) {
     return item ? { ...item } : null;
   }
@@ -1583,7 +1758,7 @@
 
   function purchaseCost(entry, shopIndex = null) {
     const baseCost = saleAdjustedEntryCost(entry, shopIndex);
-    if (!isItem(entry)) return baseCost;
+    if (!isTopping(entry)) return baseCost;
     const discount = availableItemDiscount();
     return Math.max(0, baseCost - discount);
   }
@@ -1608,7 +1783,7 @@
   }
 
   function markItemDiscountUsed(entry, shopIndex, finalCost) {
-    if (!isItem(entry)) return;
+    if (!isTopping(entry)) return;
     if (finalCost < saleAdjustedEntryCost(entry, shopIndex)) state.itemDiscountUsed = true;
   }
 
@@ -1623,7 +1798,7 @@
   }
 
   function entryLabel(entry) {
-    return isItem(entry) ? itemDisplayShort(entry) : entry?.short || "Empty";
+    return isItem(entry) ? itemDisplayShort(entry) : entry ? displayUnitShort(entry) : "Empty";
   }
 
   function itemDamageMultiplier(unit) {
@@ -1798,7 +1973,13 @@
     if (item.economyPulseShieldPct) lines.push(`Every ${item.economyPulseInterval || 8}s: holder and nearby allies gain ${percentText(item.economyPulseShieldPct)} max HP shield`);
     if (item.economyPulseAttackBoostPct) lines.push(`Every ${item.economyPulseInterval || 8}s: holder and nearby allies gain +${percentText(item.economyPulseAttackBoostPct)} damage for ${item.economyPulseDuration || 2.2}s`);
     if (item.frontRowDamageReductionPct) lines.push(`Front row: damage taken -${percentText(item.frontRowDamageReductionPct)}`);
-    if (item.backRowTargeting) lines.push(`Back-row holder targets enemy back row`);
+    if (item.backRowTargeting) {
+      lines.push(
+        item.backRowDamageBonusPct
+          ? `Back-row holder targets enemy back row (+${percentText(item.backRowDamageBonusPct)} vs back row)`
+          : `Back-row holder targets enemy back row`,
+      );
+    }
     if (item.adjacentStartShieldPct) lines.push(`Battle start: adjacent allies gain ${percentText(item.adjacentStartShieldPct)} max HP shield`);
     if (item.adjacentStartAttackBuffPct) lines.push(`Battle start: adjacent allies gain +${percentText(item.adjacentStartAttackBuffPct)} damage for ${item.adjacentStartBuffDuration || 4}s`);
     if (item.adjacentPulseShieldPct) lines.push(`Every ${item.adjacentPulseInterval || 7}s: adjacent allies gain ${percentText(item.adjacentPulseShieldPct)} max HP shield`);
@@ -1820,8 +2001,8 @@
     if (item.statusDamageReductionPct) lines.push(`Splash/status damage taken -${percentText(item.statusDamageReductionPct)}`);
     if (item.decoyHpPct) lines.push(`Battle start: summon decoy with ${percentText(item.decoyHpPct)} max HP${item.decoyRebuildInterval ? `; rebuilds after ${item.decoyRebuildInterval}s if gone` : ""}`);
     if (item.firstHitRedirect) lines.push(`First direct hit is redirected once${item.firstHitRedirectRechargeAt ? `; resets once at ${item.firstHitRedirectRechargeAt}s` : ""}`);
-    if (item.periodicDamage) lines.push(`Every ${item.periodicInterval || 3}s: random chip damage scales from ${item.periodicDamage} + ${percentText(item.periodicDamagePct || 0)} PWR`);
-    if (item.sellBonusGold) lines.push(`Sell value +${item.sellBonusGold} ${currencyTerm({ lower: true })}`);
+    if (item.periodicDamage) lines.push(`Every ${item.periodicInterval || 3}s: random chip damage scales from ${item.periodicDamage} + ${percentText(item.periodicDamagePct || 0)} ATK`);
+    if (item.sellBonusGold) lines.push(`Sell value +${item.sellBonusGold} ${currencyTerm({ lower: true })} (once/round)`);
     if (item.surviveGold) lines.push(`Survive battle: +${item.surviveGold} ${currencyTerm({ lower: true })}`);
     if (item.firstItemDiscountGold) lines.push(`First ${toppingTerm({ lower: true })} each round costs ${item.firstItemDiscountGold} fewer ${currencyTerm({ lower: true })}`);
     if (item.sameLineShopChancePct) lines.push(`${realityBroken() ? "Scan" : "Shop"} owned-line chance +${percentText(item.sameLineShopChancePct)}`);
@@ -2491,6 +2672,9 @@
     const pos = battleSlotPosition(side, slot);
     return {
       ...unit,
+      item: unit.item ? { ...unit.item } : null,
+      drinkEffects: [],
+      drinkAttackSpeedPct: 0,
       side,
       slot,
       col: grid.col,
@@ -2501,14 +2685,20 @@
   }
 
   function planningTeamUnits() {
-    return state.board
+    const units = state.board
       .map((unit, index) => (isUnit(unit) ? projectedTeamUnit(unit, "ally", index) : null))
       .filter(Boolean);
+    applyDrinkPassiveStats(units, state.drinks);
+    return units;
   }
 
   function planningEnemyUnits() {
-    const units = state.enemyPreview?.units || [];
-    return units.map((unit, index) => projectedTeamUnit(unit, "enemy", enemyPreviewSlotFor(unit, index)));
+    const units = (state.enemyPreview?.units || [])
+      .map((unit, index) => projectedTeamUnit(unit, "enemy", enemyPreviewSlotFor(unit, index)));
+    if (Array.isArray(state.enemyPreview?.drinks)) {
+      applyDrinkPassiveStats(units, state.enemyPreview.drinks);
+    }
+    return units;
   }
 
   function projectedUnitDirectDamage(unit, target = null) {
@@ -2528,7 +2718,6 @@
     if (unit.item?.bounceDamagePct) damage += Math.round(unit.atk * unit.item.bounceDamagePct * 0.75);
     if (unit.item?.pierceDamagePct) damage += Math.round(unit.atk * unit.item.pierceDamagePct * 0.75);
     if (unit.item?.executeSplashDamagePct) damage += Math.round(unit.atk * unit.item.executeSplashDamagePct * 0.35);
-    if (unit.item?.damageBonusPct) damage *= 1 + unit.item.damageBonusPct;
     return Math.max(0, damage);
   }
 
@@ -2542,6 +2731,7 @@
     if (unit.item?.firstAttacksBonusPct) amount *= 1 + unit.item.firstAttacksBonusPct * 0.65;
     if (unit.item?.shieldedAttackBonusPct) amount *= 1 + unit.item.shieldedAttackBonusPct * 0.35;
     if (unit.item?.shieldedTargetDamagePct && target?.shield > 0) amount *= 1 + unit.item.shieldedTargetDamagePct;
+    if (unit.item?.backRowDamageBonusPct && target?.col === BACK_COL) amount *= 1 + unit.item.backRowDamageBonusPct;
     if (target?.item?.frontRowDamageReductionPct && target.col === FRONT_COL) amount *= 1 - target.item.frontRowDamageReductionPct;
     if (target?.item?.damageTakenPct) amount *= 1 + target.item.damageTakenPct;
     amount *= arenaDamageMultiplier(unit, target || { col: FRONT_COL, side: "enemy", maxHp: 1, hp: 1 }, {});
@@ -2586,7 +2776,7 @@
     units.forEach((unit) => {
       if (unit.item?.adjacentStartShieldPct) {
         shield += units
-          .filter((ally) => ally.uid !== unit.uid && isAdjacentSlot(unit, ally))
+          .filter((ally) => isAdjacentSlot(unit, ally))
           .reduce((total, ally) => total + Math.max(1, Math.round(unit.maxHp * unit.item.adjacentStartShieldPct)), 0);
       }
       if (unit.item?.deathSaveShieldPct) shield += Math.max(1, Math.round(unit.maxHp * unit.item.deathSaveShieldPct * 0.35));
@@ -2594,12 +2784,12 @@
       if (unit.ability === "taunt_guard") shield += supportAmount(unit, Math.round(tauntGuardShield(unit) * 1.15));
       if (unit.ability === "syrup_start") {
         shield += units
-          .filter((ally) => ally.uid !== unit.uid && isAdjacentSlot(unit, ally))
+          .filter((ally) => isAdjacentSlot(unit, ally))
           .reduce((total) => total + supportAmount(unit, syrupShield(unit)), 0);
       }
       if (unit.ability === "bagel_build") {
         shield += units
-          .filter((ally) => ally.uid !== unit.uid && isAdjacentSlot(unit, ally))
+          .filter((ally) => isAdjacentSlot(unit, ally))
           .reduce((total) => total + supportAmount(unit, Math.round(bagelBuildShield(unit) * 0.85)), 0);
       }
       if (unit.ability === "row_shield") {
@@ -2612,7 +2802,7 @@
       }
       if (unit.ability === "survive_scale" && unit.tier >= 2 && (unit.permanentHpBonus || 0) > 0) {
         shield += units
-          .filter((ally) => ally.uid !== unit.uid && isAdjacentSlot(unit, ally))
+          .filter((ally) => isAdjacentSlot(unit, ally))
           .reduce((total) => total + supportAmount(unit, mochiAdjacentShield(unit)), 0);
       }
       if (unit.ability === "iceberg_lock") shield += supportAmount(unit, oysterLockShield(unit));
@@ -2657,7 +2847,7 @@
         return total + lineUnits.reduce((sum, unit) => sum + Math.max(1, Math.round(unit.maxHp * (drink.drinkPulseShieldPct || 0.08) * scale)), 0) / interval;
       }
       if (drink.drinkPulseType === "heal") {
-        const weakest = lineUnits.reduce((best, unit) => (unit.maxHp > best.maxHp ? unit : best), lineUnits[0]);
+        const weakest = lineUnits.reduce((best, unit) => (unit.maxHp < best.maxHp ? unit : best), lineUnits[0]);
         return total + Math.max(1, Math.round(weakest.maxHp * (drink.drinkPulseHealPct || 0.08) * scale)) / interval;
       }
       return total;
@@ -2907,7 +3097,7 @@
     const arena = currentArena();
     if (arena.id === "sunny_breakfast_patio") {
       units.filter((unit) => !unit.dead && unitHasTrait(unit, "breakfast")).forEach((unit) => {
-        unit.haste = { remaining: 3, pct: 0.08 };
+        setTimedPctStatus(unit, "haste", 0.08, 3);
         burst({ x: unit.x, y: unit.y }, arena.color);
       });
       units.filter((unit) => !unit.dead && unitHasTrait(unit, "bakery")).forEach((unit) => {
@@ -2917,8 +3107,8 @@
     } else if (arena.id === "rainy_fish_market") {
       if (units.some((unit) => !unit.dead && unitHasTrait(unit, "ocean"))) {
         foes.filter((foe) => !foe.dead).forEach((foe) => {
-          if (applyCooldownDelay(foe, 0.12) > 0) {
-            foe.slowed = { remaining: Math.max(foe.slowed?.remaining || 0, 1.1) };
+          if (applyCooldownDelay(foe, 0.12, null, { noCleanse: true }) > 0) {
+            setTimedRemaining(foe, "slowed", 1.1);
           }
           burst({ x: foe.x, y: foe.y }, arena.color);
         });
@@ -2940,8 +3130,8 @@
     const target = units.find((unit) => !unit.dead && hasAnyTrait(unit, buff.traitIds || [])) || units.find((unit) => !unit.dead);
     if (target) {
       grantShield(target, Math.max(2, Math.round(target.maxHp * (buff.shieldPct || 0.12))), { noShare: true });
-      target.haste = { remaining: buff.duration || 3, pct: buff.hastePct || 0.1 };
-      target.attackBoost = { remaining: buff.duration || 3, pct: buff.attackPct || 0.08 };
+      setTimedPctStatus(target, "haste", buff.hastePct || 0.1, buff.duration || 3);
+      setTimedPctStatus(target, "attackBoost", buff.attackPct || 0.08, buff.duration || 3);
       burst({ x: target.x, y: target.y }, arenaInfo(buff.arenaId).color);
       addRunLog(`${target.short} carried ${buff.arenaShort} prep`);
     }
@@ -2974,6 +3164,7 @@
   }
 
   function refreshShop(free = false) {
+    if (!free && mergeCutsceneBusy()) return;
     const cost = currentRollCost();
     const reroll = window.FoodAnimalsShopFlowRuntime.rerollDecision({
       phase: state.phase,
@@ -3012,6 +3203,7 @@
   }
 
   function purchaseShopSlot(index) {
+    if (mergeCutsceneBusy()) return false;
     const cost = shopSlotUnlockCost(index);
     const decision = window.FoodAnimalsShopFlowRuntime.unlockDecision({
       phase: state.phase,
@@ -3055,11 +3247,29 @@
     return true;
   }
 
+  function clearCouponSellBonusUsage() {
+    const clearItem = (item) => {
+      if (item && Object.prototype.hasOwnProperty.call(item, "sellBonusUsedRound")) {
+        delete item.sellBonusUsedRound;
+      }
+    };
+    state.board.forEach((unit) => clearItem(unit?.item));
+    state.bench.forEach((entry) => {
+      if (isItem(entry)) clearItem(entry);
+      else clearItem(entry?.item);
+    });
+    state.itemBench.forEach(clearItem);
+    state.drinks.forEach(clearItem);
+    clearItem(state.mergeCutscene?.result);
+    pendingMergeCutsceneQueue.forEach((entry) => clearItem(entry?.cutscene?.result));
+  }
+
   function startNextRoundShop() {
     const rewardFreeRolls = Math.max(0, Math.floor(state.freeRolls || 0));
     state.rollsThisRound = 0;
     state.freeRolls = startingFreeRollsForShopLevel() + rewardFreeRolls;
     state.itemDiscountUsed = false;
+    clearCouponSellBonusUsage();
     if (state.keepArenaNextRound) {
       state.arenaHoldNotice = {
         arenaId: state.arenaId,
@@ -3085,6 +3295,7 @@
   }
 
   function upgradeShop() {
+    if (mergeCutsceneBusy()) return false;
     const cost = nextShopUpgradeCost();
     const decision = window.FoodAnimalsShopFlowRuntime.upgradeDecision({
       phase: state.phase,
@@ -3119,6 +3330,10 @@
       });
     });
     state.shopFrozen = state.shopFrozen.map((frozen, index) => Boolean(frozen && shopEntryAt(index)));
+    if (state.arenaScout?.shopsRemaining > 0) {
+      state.arenaScout.shopsRemaining -= 1;
+      if (state.arenaScout.shopsRemaining <= 0) state.arenaScout = null;
+    }
     state.message = `Odds up +1 ${rollTerm({ lower: true })}`;
     addRunLog(`${upgradeTerm()} ${realityBroken() ? "rig" : "shop"} to level ${state.shopLevel}`);
     startShopSlotTransitions("upgrade", shopSlots.map((_, index) => index).filter((index) => shopEntryAt(index) && !state.shopFrozen[index]));
@@ -3238,6 +3453,14 @@
 
   function mergeCutscenePending() {
     return pendingMergeCutsceneQueue.length > 0;
+  }
+
+  function mergeCutsceneBusy() {
+    return mergeCutsceneActive() || mergeCutscenePending();
+  }
+
+  function mergeCutsceneBlocksInput() {
+    return mergeCutsceneActive() || (mergeCutscenePending() && !mergeCutscenePlaybackBlocked());
   }
 
   function mergeCutscenePlaybackBlocked() {
@@ -3361,15 +3584,37 @@
     return window.FoodAnimalsMergeRuntime.orderItemRefs(matches, item, { isDrink });
   }
 
+  function mergedSellBonusUsedRound(items) {
+    let latest = null;
+    for (const item of items) {
+      if (Number.isInteger(item?.sellBonusUsedRound)) {
+        latest = latest === null ? item.sellBonusUsedRound : Math.max(latest, item.sellBonusUsedRound);
+      }
+    }
+    return latest;
+  }
+
   function mergeItemTriples(itemId, tier) {
     if (mergeCutsceneActive() || mergeCutscenePending()) return false;
     const matches = allLooseItemRefs().filter((ref) => ref.item.id === itemId && itemTier(ref.item.tier) === itemTier(tier));
     if (itemTier(tier) >= MAX_ITEM_TIER || matches.length < 3) return false;
     const ordered = orderedItemMergeRefs(matches, matches[0].item);
     const consumedRefs = ordered.slice(0, 3);
+    const consumedItems = consumedRefs.map((ref) => ref.item);
     const keeper = consumedRefs[0];
     const evolved = makeItem(itemId, itemTier(tier) + 1);
-    evolved.purchaseGold = mergedItemPurchaseGold(consumedRefs.map((ref) => ref.item));
+    const itemMergeReward = ITEM_MERGE_GOLD_REWARD[evolved.tier] || 0;
+    const mergedCost = mergedItemPurchaseGold(consumedItems);
+    if (mergedCost !== null) {
+      evolved.purchaseGold = mergedCost;
+      const priorItemRewards = consumedItems.reduce(
+        (total, item) => total + (trackedPurchaseGold(item) !== null ? (item?.mergeRewardGold || 0) : 0),
+        0,
+      );
+      evolved.mergeRewardGold = priorItemRewards + itemMergeReward;
+    }
+    const usedRound = mergedSellBonusUsedRound(consumedItems);
+    if (usedRound !== null) evolved.sellBonusUsedRound = usedRound;
     return startMergeCutscene({
       kind: "item",
       sources: consumedRefs.map((ref) => mergeCutsceneVisualForRef(ref, ref.item)),
@@ -3377,6 +3622,10 @@
       result: evolved,
       hiddenRefs: consumedRefs,
     }, () => {
+      if (consumedRefs.some((ref) => state[ref.area]?.[ref.index] !== ref.item)) return false;
+      const commitUsedRound = mergedSellBonusUsedRound(consumedItems);
+      if (commitUsedRound !== null) evolved.sellBonusUsedRound = commitUsedRound;
+      else delete evolved.sellBonusUsedRound;
       consumedRefs.forEach((ref) => placeItemRef(ref, null));
       placeItemRef(keeper, evolved);
       const reward = ITEM_MERGE_GOLD_REWARD[evolved.tier] || 0;
@@ -3524,7 +3773,7 @@
       if (pairedUnits.length) addTag("PAIR", `${drinkPairLabel(item)} drink pair for ${pairedUnits.slice(0, 2).join(", ")}.`, "pair");
     }
     if (shopIndex !== null && availableItemDiscount() > 0 && purchaseCost(item, shopIndex) < saleAdjustedEntryCost(item, shopIndex)) {
-      addTag("DISC", `First-item discount applies: -${availableItemDiscount()} ${currencyTerm({ lower: true })}.`, "economy");
+      addTag("DISC", `First-${toppingTerm({ lower: true })} discount applies: -${availableItemDiscount()} ${currencyTerm({ lower: true })}.`, "economy");
     }
     if (itemHasAnyValue(item, [
       "maxHpBonusPct",
@@ -3871,9 +4120,17 @@
     return placements;
   }
 
-  function makeMergedUnit(typeId, tier, consumedUnits, keeperItem, incomingCost = null) {
+  function makeMergedUnit(typeId, tier, consumedUnits, keeperItem, incomingCost = null, consumedItems = []) {
     const evolved = makeUnit(typeId, tier);
-    evolved.purchaseGold = mergedUnitPurchaseGold(consumedUnits, incomingCost);
+    const mergeReward = MERGE_GOLD_REWARD[tier] || 0;
+    const mergedCost = mergedUnitPurchaseGold(consumedUnits, incomingCost, consumedItems);
+    if (mergedCost !== null) {
+      evolved.purchaseGold = mergedCost;
+      const priorMergeRewards =
+        consumedUnits.reduce((total, unit) => total + (trackedPurchaseGold(unit) !== null ? (unit?.mergeRewardGold || 0) : 0), 0) +
+        consumedItems.reduce((total, item) => total + (trackedPurchaseGold(item) !== null ? (item?.mergeRewardGold || 0) : 0), 0);
+      evolved.mergeRewardGold = priorMergeRewards + mergeReward;
+    }
     evolved.item = keeperItem;
     addPermanentHp(evolved, consumedUnits.reduce((total, unit) => total + (unit.permanentHpBonus || 0), 0));
     return evolved;
@@ -3894,7 +4151,18 @@
       const consumedRefs = itemMergeRefsWithIncoming(entry, targetArea, targetIndex);
       const consumedItems = consumedRefs.map((ref) => ref.item);
       const evolved = makeItem(entry.id, itemTier(entry.tier) + 1);
-      evolved.purchaseGold = mergedItemPurchaseGold(consumedItems, cost);
+      const itemMergeReward = ITEM_MERGE_GOLD_REWARD[evolved.tier] || 0;
+      const mergedCost = mergedItemPurchaseGold(consumedItems, cost);
+      if (mergedCost !== null) {
+        evolved.purchaseGold = mergedCost;
+        const priorItemRewards = consumedItems.reduce(
+          (total, item) => total + (trackedPurchaseGold(item) !== null ? (item?.mergeRewardGold || 0) : 0),
+          0,
+        );
+        evolved.mergeRewardGold = priorItemRewards + itemMergeReward;
+      }
+      const usedRound = mergedSellBonusUsedRound(consumedItems);
+      if (usedRound !== null) evolved.sellBonusUsedRound = usedRound;
       const keeper = { area: targetArea, index: targetIndex };
       return startMergeCutscene({
         kind: "item",
@@ -3906,6 +4174,7 @@
         result: evolved,
         hiddenRefs: [{ area: "shop", index: shopIndex }, ...consumedRefs],
       }, () => {
+        if (shopEntryAt(shopIndex) !== entry || state.gold < cost || consumedRefs.some((ref) => state[ref.area]?.[ref.index] !== ref.item)) return false;
         state.gold -= cost;
         markItemDiscountUsed(entry, shopIndex, cost);
         clearPurchasedShopSlot(shopIndex);
@@ -3922,16 +4191,23 @@
 
     const consumedRefs = unitMergeRefsWithIncoming(entry, targetArea, targetIndex);
     const consumedUnits = consumedRefs.map((ref) => ref.unit);
+    const actualProgressWithIncoming = consumedRefs.reduce((total, ref) => total + mergeProgressFor(ref), 1);
+    const phantom = fortunePhantomCopy(entry.typeId, entry.tier, actualProgressWithIncoming);
+    const consumedCrumbRefs = window.FoodAnimalsMergeRuntime.consumedMergeItemRefs(consumedRefs, { incomingCount: 1, phantom });
+    const consumedCrumbItems = [...consumedCrumbRefs].map((ref) => ref.unit.item).filter(Boolean);
     const keeperUnit = state[targetArea][targetIndex];
-    const keeperItem = mergeItemIsConsumed(keeperUnit.item) ? null : cloneItem(keeperUnit.item);
+    const keeperConsumedRef = consumedRefs.find((ref) => ref.area === targetArea && ref.index === targetIndex) || null;
+    let keeperItem = keeperConsumedRef && consumedCrumbRefs.has(keeperConsumedRef) ? null : cloneItem(keeperUnit.item);
     const extraItems = consumedRefs
       .filter((ref) => ref.area !== targetArea || ref.index !== targetIndex)
-      .map((ref) => ref.unit.item)
-      .filter((item) => item && !mergeItemIsConsumed(item))
-      .map((item) => cloneItem(item));
+      .filter((ref) => ref.unit.item && !consumedCrumbRefs.has(ref))
+      .map((ref) => cloneItem(ref.unit.item));
+    if (!keeperItem && extraItems.length) {
+      keeperItem = extraItems.shift();
+    }
     const keeper = { area: targetArea, index: targetIndex };
     if (!mergeEquipmentStoragePlan(consumedRefs, keeper, extraItems)) return false;
-    const evolved = makeMergedUnit(entry.typeId, entry.tier + 1, consumedUnits, keeperItem, cost);
+    const evolved = makeMergedUnit(entry.typeId, entry.tier + 1, consumedUnits, keeperItem, cost, consumedCrumbItems);
     return startMergeCutscene({
       kind: "unit",
       sources: [
@@ -3972,16 +4248,16 @@
     return actual + fortunePhantomCopy(typeId, tier, actual);
   }
 
-  function mergeItemIsConsumed(item) {
-    return window.FoodAnimalsMergeRuntime.mergeItemIsConsumed(item);
+  function mergeItemIsConsumed(refOrItem) {
+    return window.FoodAnimalsMergeRuntime.mergeItemIsConsumed(refOrItem);
   }
 
-  function selectMergeRefs(matches) {
-    return window.FoodAnimalsMergeRuntime.selectRefsForProgress(matches, 3);
+  function selectMergeRefs(matches, required = 3) {
+    return window.FoodAnimalsMergeRuntime.selectRefsForProgress(matches, required);
   }
 
   function fortunePhantomCopy(typeId, tier, actualProgress) {
-    if (actualProgress <= 0 || actualProgress >= 3) return 0;
+    if (actualProgress <= 0) return 0;
     return allOwnedRefs().some((ref) => ref.unit.ability === "copy_luck" && ref.unit.typeId === typeId && ref.unit.tier === tier && ref.unit.tier >= 2)
       ? 1
       : 0;
@@ -3992,17 +4268,27 @@
     const matches = allOwnedRefs().filter((ref) => ref.unit.typeId === typeId && ref.unit.tier === tier);
     const base = CATALOG.find((unit) => unit.id === typeId);
     const maxTier = base?.forms.length || 1;
-    if (tier >= maxTier || mergeProgressCount(typeId, tier) < 3) return false;
-    const consumedRefs = selectMergeRefs(matches);
-    const keeper = consumedRefs[0] || matches[0];
-    const keeperItem = mergeItemIsConsumed(keeper.unit.item) ? null : cloneItem(keeper.unit.item);
+    const actualProgress = matches.reduce((total, ref) => total + mergeProgressFor(ref), 0);
+    const phantom = fortunePhantomCopy(typeId, tier, actualProgress);
+    if (tier >= maxTier || actualProgress + phantom < 3) return false;
+    const prioritizedMatches = [...matches].sort((a, b) => {
+      const areaDelta = (a.area === "board" ? 0 : 1) - (b.area === "board" ? 0 : 1);
+      return areaDelta !== 0 ? areaDelta : a.index - b.index;
+    });
+    const consumedRefs = selectMergeRefs(prioritizedMatches, Math.max(1, 3 - phantom));
+    const consumedCrumbRefs = window.FoodAnimalsMergeRuntime.consumedMergeItemRefs(consumedRefs, { incomingCount: 0, phantom });
+    const consumedCrumbItems = [...consumedCrumbRefs].map((ref) => ref.unit.item).filter(Boolean);
+    const keeper = consumedRefs[0] || prioritizedMatches[0];
+    let keeperItem = consumedCrumbRefs.has(keeper) ? null : cloneItem(keeper.unit.item);
     const extraItems = consumedRefs
       .slice(1)
-      .map((ref) => ref.unit.item)
-      .filter((item) => item && !mergeItemIsConsumed(item))
-      .map((item) => cloneItem(item));
+      .filter((ref) => ref.unit.item && !consumedCrumbRefs.has(ref))
+      .map((ref) => cloneItem(ref.unit.item));
+    if (!keeperItem && extraItems.length) {
+      keeperItem = extraItems.shift();
+    }
     if (!mergeEquipmentStoragePlan(consumedRefs, keeper, extraItems)) return false;
-    const evolved = makeMergedUnit(typeId, tier + 1, consumedRefs.map((ref) => ref.unit), keeperItem);
+    const evolved = makeMergedUnit(typeId, tier + 1, consumedRefs.map((ref) => ref.unit), keeperItem, null, consumedCrumbItems);
     return startMergeCutscene({
       kind: "unit",
       sources: consumedRefs.map((ref) => mergeCutsceneVisualForRef(ref, ref.unit)),
@@ -4069,6 +4355,7 @@
   }
 
   function buyShopToSlot(shopIndex, targetArea, targetIndex) {
+    if (mergeCutsceneBusy()) return false;
     const entry = shopEntryAt(shopIndex);
     const cost = entry ? purchaseCost(entry, shopIndex) : 0;
     const decision = window.FoodAnimalsShopFlowRuntime.buyTargetDecision({
@@ -4100,9 +4387,12 @@
       return false;
     }
     if (state[targetArea][targetIndex]) {
+      const canMerge = canMergeShopEntryIntoSlot(entry, targetArea, targetIndex);
       if (buyShopMergeIntoSlot(shopIndex, targetArea, targetIndex)) return true;
-      state.message = "Spot full";
-      playGameSfx("invalid");
+      if (!canMerge) {
+        state.message = "Spot full";
+        playGameSfx("invalid");
+      }
       return false;
     }
     state.gold -= cost;
@@ -4118,7 +4408,7 @@
   }
 
   function buyShopItemToAnimal(shopIndex, targetArea, targetIndex) {
-    if (state.phase !== "prep") return false;
+    if (state.phase !== "prep" || mergeCutsceneBusy()) return false;
     if (!isShopSlotUnlocked(shopIndex)) {
       state.message = "Open slot first";
       playGameSfx("invalid");
@@ -4163,11 +4453,12 @@
     state.selected = { area: targetArea, index: targetIndex };
     state.message = realityBroken() ? `${displayUnitShort(unit)} armed` : `${displayUnitShort(unit)} topped`;
     playGameSfx("equip");
+    resolveMerges();
     return true;
   }
 
-  function buyShopItemToEquipment(shopIndex) {
-    const target = selectedEquipmentTargetRef(state.drag);
+  function buyShopItemToEquipment(shopIndex, drag = state.drag) {
+    const target = selectedEquipmentTargetRef(drag);
     if (!target) {
       state.message = "Select animal";
       playGameSfx("invalid");
@@ -4187,6 +4478,7 @@
   }
 
   function toggleShopFreeze(index) {
+    if (mergeCutsceneBusy()) return false;
     const entry = shopEntryAt(index);
     const decision = window.FoodAnimalsShopFlowRuntime.freezeDecision({
       phase: state.phase,
@@ -4239,7 +4531,7 @@
   }
 
   function attachItemFromStorage(sourceArea, itemIndex, targetArea, targetIndex) {
-    if (state.phase !== "prep") return false;
+    if (state.phase !== "prep" || mergeCutsceneBusy()) return false;
     const item = state[sourceArea]?.[itemIndex];
     const unit = state[targetArea]?.[targetIndex];
     if (!isTopping(item)) {
@@ -4281,8 +4573,9 @@
     return attachItemFromStorage(sourceArea, itemIndex, target.area, target.index);
   }
 
-  function moveEquippedItemToStorage(targetArea, targetIndex) {
-    const source = selectedEquipmentTargetRef(state.drag);
+  function moveEquippedItemToStorage(targetArea, targetIndex, drag = state.drag) {
+    if (mergeCutsceneBusy()) return false;
+    const source = selectedEquipmentTargetRef(drag);
     if (!source?.unit?.item || state.phase !== "prep") return false;
     const item = source.unit.item;
     if (!itemStorageAccepts(targetArea, targetIndex, item)) {
@@ -4309,8 +4602,9 @@
     return moveEquippedItemToStorage("bench", benchIndex);
   }
 
-  function moveEquippedItemToAnimal(targetArea, targetIndex) {
-    const source = selectedEquipmentTargetRef(state.drag);
+  function moveEquippedItemToAnimal(targetArea, targetIndex, drag = state.drag) {
+    if (mergeCutsceneBusy()) return false;
+    const source = selectedEquipmentTargetRef(drag);
     const target = state[targetArea]?.[targetIndex];
     if (!source?.unit?.item || state.phase !== "prep") return false;
     if (!isUnit(target)) {
@@ -4336,11 +4630,12 @@
     state.selected = { area: targetArea, index: targetIndex };
     state.message = realityBroken() ? `${displayUnitShort(target)} armed` : `${target.short} topped`;
     playGameSfx("equip");
+    resolveMerges();
     return true;
   }
 
   function placeDrinkFromStorage(sourceArea, itemIndex, drinkIndex) {
-    if (state.phase !== "prep") return false;
+    if (state.phase !== "prep" || mergeCutsceneBusy()) return false;
     const item = state[sourceArea]?.[itemIndex];
     if (!isDrink(item)) {
       state.message = `Pick a ${drinkTerm({ lower: true })}`;
@@ -4360,6 +4655,7 @@
   }
 
   function detachSelectedItem() {
+    if (mergeCutsceneBusy()) return false;
     const ref = getSelectedRef();
     if (!ref || state.phase !== "prep" || !isUnit(ref.entry) || !ref.unit.item) return false;
     const spot = firstEmptyItemStorage(ref.unit.item);
@@ -4377,16 +4673,29 @@
     return true;
   }
 
+  function netTrackedPurchaseGold(entry) {
+    const paid = trackedPurchaseGold(entry);
+    if (paid === null) return null;
+    const mergeReward = Math.max(0, Math.floor(Number(entry?.mergeRewardGold) || 0));
+    return Math.max(0, paid - mergeReward);
+  }
+
   function sellValue(unit) {
-    return window.FoodAnimalsShopEconomy.cappedSellValue(unitSellValueBase(unit), trackedPurchaseGold(unit));
+    return window.FoodAnimalsShopEconomy.cappedSellValue(unitSellValueBase(unit), netTrackedPurchaseGold(unit));
   }
 
   function itemSellValue(item) {
-    return window.FoodAnimalsShopEconomy.itemResaleValue(entryCost(item), trackedPurchaseGold(item));
+    return window.FoodAnimalsShopEconomy.itemResaleValue(entryCost(item), netTrackedPurchaseGold(item));
+  }
+
+  function couponSellBonusFor(unit) {
+    if (!unit?.item?.sellBonusGold) return 0;
+    if (unit.item.sellBonusUsedRound === state.round) return 0;
+    return unit.item.sellBonusGold;
   }
 
   function unitSellValueBase(unit) {
-    return (ECONOMY.sellValues[unit?.tier] || ECONOMY.sellValues[1]) + (unit?.item?.sellBonusGold || 0);
+    return (ECONOMY.sellValues[unit?.tier] || ECONOMY.sellValues[1]) + couponSellBonusFor(unit);
   }
 
   function unitMergePurchaseGoldContribution(unit) {
@@ -4400,16 +4709,26 @@
   }
 
   function mergedItemPurchaseGold(items, incomingCost = null) {
+    const hasTracked = incomingCost !== null || items.some((item) => trackedPurchaseGold(item) !== null);
+    if (!hasTracked) return null;
     const storedTotal = items.reduce((total, item) => total + itemMergePurchaseGoldContribution(item), 0);
     return storedTotal + (incomingCost === null ? 0 : itemMergePurchaseGoldContribution(null, incomingCost));
   }
 
-  function mergedUnitPurchaseGold(units, incomingCost = null) {
-    const storedTotal = units.reduce((total, unit) => total + unitMergePurchaseGoldContribution(unit), 0);
+  function mergedUnitPurchaseGold(units, incomingCost = null, consumedItems = []) {
+    const hasTracked =
+      incomingCost !== null ||
+      units.some((unit) => trackedPurchaseGold(unit) !== null) ||
+      consumedItems.some((item) => trackedPurchaseGold(item) !== null);
+    if (!hasTracked) return null;
+    const storedTotal =
+      units.reduce((total, unit) => total + unitMergePurchaseGoldContribution(unit), 0) +
+      consumedItems.reduce((total, item) => total + itemMergePurchaseGoldContribution(item), 0);
     return storedTotal + (incomingCost === null ? 0 : Math.max(0, Math.floor(Number(incomingCost) || 0)));
   }
 
   function sellOwnedUnit(area, index) {
+    if (mergeCutsceneBusy()) return false;
     const unit = state[area]?.[index];
     const decision = window.FoodAnimalsShopFlowRuntime.sellOwnedDecision({
       phase: state.phase,
@@ -4428,8 +4747,12 @@
       playGameSfx("invalid");
       return false;
     }
+    const baseWithoutCoupon = ECONOMY.sellValues[unit?.tier] || ECONOMY.sellValues[1];
+    const valueWithoutCoupon = window.FoodAnimalsShopEconomy.cappedSellValue(baseWithoutCoupon, netTrackedPurchaseGold(unit));
     const value = sellValue(unit);
+    const couponBonusApplied = couponSellBonusFor(unit) > 0 && value > valueWithoutCoupon;
     const item = unit.item;
+    if (item && couponBonusApplied) item.sellBonusUsedRound = state.round;
     state[area][index] = null;
     if (item) moveItemToBench(item);
     state.selected = null;
@@ -4437,11 +4760,13 @@
     state.message = `${displayUnitShort(unit)} sold +${value} ${currencyTerm({ lower: true })}`;
     addRunLog(`Sold ${displayUnitFormName(unit)} for ${value} ${currencyTerm({ lower: true })}`);
     playGameSfx("sell");
-    resolveMerges();
+    if (item) resolveItemMerges();
+    else resolveMerges();
     return true;
   }
 
   function sellOwnedItem(area, index) {
+    if (mergeCutsceneBusy()) return false;
     const item = state[area]?.[index];
     const decision = window.FoodAnimalsShopFlowRuntime.sellOwnedDecision({
       phase: state.phase,
@@ -4465,7 +4790,7 @@
   }
 
   function sellEquippedItem(drag) {
-    if (state.phase !== "prep") return false;
+    if (state.phase !== "prep" || mergeCutsceneBusy()) return false;
     const source = selectedEquipmentTargetRef(drag);
     if (!source?.unit?.item) {
       state.message = `No ${toppingTerm({ lower: true })}`;
@@ -4535,7 +4860,7 @@
   }
 
   function moveSelected(area, index) {
-    if (!state.selected || state.phase !== "prep") return;
+    if (!state.selected || state.phase !== "prep" || mergeCutsceneBusy()) return;
     const from = state.selected;
     if (from.area === "shop") {
       state.selected = null;
@@ -4577,7 +4902,7 @@
         }
         state[area][index] = moving;
         state[from.area][from.index] = null;
-        if (target && isItemStorageArea(from.area) && itemStorageAccepts(from.area, from.index, target)) {
+        if (target && ((isItemStorageArea(from.area) && itemStorageAccepts(from.area, from.index, target)) || (from.area === "drinks" && isDrink(moving) && isDrink(target)))) {
           state[from.area][from.index] = target;
         } else if (target) {
           const spot = firstEmptyItemStorage(target);
@@ -4618,7 +4943,7 @@
   }
 
   function moveUnitToOpenSlot(fromArea, fromIndex, toArea, toIndex) {
-    if (state.phase !== "prep") return false;
+    if (state.phase !== "prep" || mergeCutsceneBusy()) return false;
     const moving = state[fromArea]?.[fromIndex];
     if (!moving) return false;
     if (isItem(moving)) {
@@ -4667,6 +4992,15 @@
         state.message = "Spot full";
         playGameSfx("invalid");
         return false;
+      }
+      if (fromArea === "drinks" && isDrink(moving) && isDrink(target)) {
+        state[toArea][toIndex] = moving;
+        state.drinks[fromIndex] = target;
+        state.selected = null;
+        state.message = `${drinkTerm()}s swapped`;
+        playGameSfx("drop");
+        resolveItemMerges();
+        return true;
       }
       if (isItemStorageArea(fromArea) && (!target || itemStorageAccepts(fromArea, fromIndex, target))) {
         state[toArea][toIndex] = moving;
@@ -4717,9 +5051,10 @@
     if (target) {
       if (
         (fromArea === "bench" && toArea === "board" && isUnit(target)) ||
+        (fromArea === "board" && toArea === "bench" && isUnit(target)) ||
         (fromArea === "board" && toArea === "board" && isUnit(target))
       ) {
-        state.board[toIndex] = moving;
+        state[toArea][toIndex] = moving;
         state[fromArea][fromIndex] = target;
         state.selected = null;
         state.message = "Swapped";
@@ -4801,42 +5136,6 @@
     };
   }
 
-  function playerOwnedEconomyValue() {
-    let market = 0;
-    let surplus = 0;
-    (state?.board || []).forEach((unit, index) => {
-      const value = playerUnitEconomyValue(unit, index, { weight: 1, itemWeight: 0.9 });
-      market += value.market;
-      surplus += value.surplus;
-    });
-    (state?.bench || []).forEach((entry, index) => {
-      const value = isUnit(entry)
-        ? playerUnitEconomyValue(entry, index, { weight: 0.58, itemWeight: 0.42 })
-        : playerItemEconomyValue(entry, { weight: 0.5 });
-      market += value.market;
-      surplus += value.surplus;
-    });
-    (state?.itemBench || []).forEach((item) => {
-      const value = playerItemEconomyValue(item, { weight: 0.58 });
-      market += value.market;
-      surplus += value.surplus;
-    });
-    (state?.drinks || []).forEach((drink) => {
-      const value = playerItemEconomyValue(drink, { weight: 0.82 });
-      market += value.market;
-      surplus += value.surplus;
-    });
-    const shopInvestment = Math.max(0, (state?.shopLevel || 1) - 1) * 56
-      + Math.max(0, (state?.shopUnlocked || []).filter(Boolean).length - SHOP_STARTING_UNLOCKED_SLOTS) * 24;
-    const liquidValue = clamp(state?.gold || 0, 0, ECONOMY.maxGold) * 0.55
-      + clamp(state?.freeRolls || 0, 0, 12) * Math.max(ECONOMY.rollCost || 0, 1) * 0.65
-      + (state?.arenaPrepBuff ? 72 : 0);
-    return {
-      market: market + shopInvestment + liquidValue,
-      surplus,
-    };
-  }
-
   function expectedPlayerEconomyValueForRound(round) {
     const completedRounds = Math.max(0, round - 1);
     const averageIncome = ((ECONOMY.winGold || 0) + (ECONOMY.lossGold || 0)) / 2;
@@ -4898,7 +5197,7 @@
     const infinitePressure = enemyInfinitePost20Pressure(round);
     const economyRunawayPressure = enemyEconomyRunawayPressure(round);
     const cap = infinitePressure > 0
-      ? clamp(0.22 + infinitePressure * 0.009, 0.22, 0.7)
+      ? clamp(0.36 + infinitePressure * 0.009, 0.36, 0.7)
       : enemyPreFinalAdaptiveCap(round);
     const divisor = infinitePressure > 0 ? 20 : enemyPreFinalAdaptiveDivisor(round);
     return clamp(overage / divisor + economyRunawayPressure * 0.42, 0, clamp(cap + economyRunawayPressure * 0.28, cap, isInfiniteMode() ? 0.84 : 0.48));
@@ -5154,14 +5453,14 @@
   function enemyInfiniteStatBonus(round, adaptivePressure = enemyAdaptivePressure(round)) {
     const infinitePressure = enemyInfinitePost20Pressure(round);
     if (infinitePressure <= 0) return 0;
-    return clamp(infinitePressure * 0.018 + adaptivePressure * 0.22, 0, 5.5);
+    return clamp(infinitePressure * 0.018 + adaptivePressure * 0.28, 0, 5.5);
   }
 
   function enemyEconomyTargetPower(round) {
     const expectedPower = expectedPlayerPowerForRound(round);
     const actualPower = playerTotalPowerScore(round);
     const infinitePressure = enemyInfinitePost20Pressure(round);
-    const catchupShare = infinitePressure > 0 ? clamp(0.68 + infinitePressure * 0.004, 0.68, 0.92) : enemyPreFinalCatchupShare(round);
+    const catchupShare = infinitePressure > 0 ? clamp(0.71 + infinitePressure * 0.004, 0.71, 0.92) : enemyPreFinalCatchupShare(round);
     return expectedPower + Math.max(0, actualPower - expectedPower) * catchupShare;
   }
 
@@ -5203,83 +5502,6 @@
     return clamp((round - 14) * 0.0038 + (adaptiveTier4Pressure + enemyStoryRewardPressure(round) * 0.035 + enemyEconomyRunawayPressure(round) * 0.07) * lateScale + infinitePressure * 0.0028, 0, cap);
   }
 
-  function chooseEnemyArchetype(round) {
-    const options = ENEMY_ARCHETYPES.filter((archetype) => round >= (archetype.minRound || 1));
-    return weightedChoice(options, (archetype) => archetype.weight || 1) || ENEMY_ARCHETYPES[0];
-  }
-
-  function chooseEnemySecondaryArchetype(round, primaryArchetype) {
-    const options = ENEMY_ARCHETYPES.filter((archetype) => archetype.id !== primaryArchetype?.id && round >= (archetype.minRound || 1));
-    return weightedChoice(options, (archetype) => Math.max(1, archetype.weight || 1)) || primaryArchetype || ENEMY_ARCHETYPES[0];
-  }
-
-  function blendEnemyArchetypes(primaryArchetype, secondaryArchetype) {
-    return window.FoodAnimalsEnemyTeamRuntime.blendEnemyArchetypes(primaryArchetype, secondaryArchetype, {
-      fallback: ENEMY_ARCHETYPES[0],
-      primaryShare: ENEMY_ARCHETYPE_PRIMARY_SHARE,
-      noiseFor: enemyArchetypeNoise,
-    });
-  }
-
-  function blendedEnemyBias(primary, secondary, key, primaryShare, secondaryShare, min, max) {
-    return window.FoodAnimalsEnemyTeamRuntime.blendedEnemyBias(
-      primary,
-      secondary,
-      key,
-      primaryShare,
-      secondaryShare,
-      min,
-      max,
-      enemyArchetypeNoise(key),
-    );
-  }
-
-  function enemyArchetypeNoise(key) {
-    const range = ENEMY_ARCHETYPE_NOISE[key] || 0;
-    return (random() * 2 - 1) * range;
-  }
-
-  function enemyArchetypeRarityBias(archetype) {
-    return window.FoodAnimalsEnemyTeamRuntime.enemyArchetypeRarityBias(archetype);
-  }
-
-  function chooseEnemyThemeTrait() {
-    const arenaTraits = arenaRewardTraits().filter((traitId) => TRAITS[traitId]);
-    const allTraits = Object.keys(TRAITS);
-    const pool = random() < 0.68 && arenaTraits.length ? arenaTraits : allTraits;
-    return pool[randInt(pool.length)] || null;
-  }
-
-  function enemyCountJitter(round) {
-    if (round <= 1) return 0;
-    const roll = random();
-    if (roll < 0.18) return -1;
-    if (roll > 0.78) return 1;
-    return 0;
-  }
-
-  function enemyTargetExtraTier(round, archetype, adaptivePressure = 0) {
-    return clamp(Math.min(0.6, round * 0.044) + enemyLatePressure(round) * 0.011 + adaptivePressure * 0.31 + enemyShopPowerTierBonus(round) + (archetype.tierBias || 0), 0, 0.95);
-  }
-
-  function enemyTier3Chance(round, archetype, adaptivePressure = 0) {
-    if (round < 8 && adaptivePressure < 0.15) return 0;
-    return clamp((round - 7) * 0.013 + adaptivePressure * 0.08 + enemyShopPowerTier3Bonus(round) + (archetype.tier3Bias || 0), 0, 0.24);
-  }
-
-  function enemyTier4Chance(round, archetype, adaptivePressure = 0) {
-    if (round < 15 && adaptivePressure < 0.24) return 0;
-    return clamp((round - 14) * 0.0055 + adaptivePressure * 0.062 + (archetype.tier3Bias || 0) * 0.38, 0, 0.09);
-  }
-
-  function enemyTierForPlan(plan) {
-    return window.FoodAnimalsEnemyTeamRuntime.enemyTierForPlan(plan, random);
-  }
-
-  function enemyRarityWeights(round, archetype = ENEMY_ARCHETYPES[0]) {
-    return window.FoodAnimalsEnemyTeamRuntime.enemyRarityWeights(round, archetype, enemyLatePressure(round));
-  }
-
   function chooseEnemyRarity(weights) {
     const entries = Object.keys(RARITIES)
       .map((id) => ({ id, weight: Math.max(0, weights?.[id] || 0) }))
@@ -5289,14 +5511,6 @@
 
   function enemyRarityAvailable(rarityId, weights) {
     return rarityId === "common" || (weights?.[rarityId] || 0) > 0;
-  }
-
-  function enemySupportCount(round, max, every, bias = 0) {
-    return window.FoodAnimalsEnemyTeamRuntime.enemySupportCount(round, max, every, bias, random);
-  }
-
-  function stochasticRound(value) {
-    return window.FoodAnimalsEnemyTeamRuntime.stochasticRound(value, random);
   }
 
   function weightedChoice(entries, weightFor) {
@@ -5351,11 +5565,7 @@
   }
 
   function enemyEconomyTierWeight(tier, plan) {
-    const storyRewardPressure = plan.storyRewardPressure || 0;
-    if (tier <= 1) return 1;
-    if (tier === 2) return 0.12 + (plan.targetExtraTier || 0) * 1.15 + storyRewardPressure * 0.45;
-    if (tier === 3) return Math.max(0.015, (plan.tier3Chance || 0) * 4.2 + storyRewardPressure * 0.95);
-    return Math.max(0.006, (plan.tier4Chance || 0) * 7 + storyRewardPressure * 0.7);
+    return window.FoodAnimalsEnemyTeamRuntime.enemyEconomyTierWeight(tier, plan);
   }
 
   function enemyEconomyUnitCandidates(plan, remaining, slot, usedTypeIds = [], options = {}) {
@@ -5364,13 +5574,15 @@
     const maxTier = Math.min(4, Math.max(minTier, options.maxTier || 4));
     CATALOG.forEach((base) => {
       for (let tier = minTier; tier <= maxTier; tier += 1) {
+        const tierWeight = enemyEconomyTierWeight(tier, plan);
+        if (tierWeight <= 0) continue;
         const cost = enemyUnitEconomyCost(base.id, tier, slot);
         if (cost > remaining) continue;
         const rarityWeight = Math.max(0, plan.rarityWeights?.[base.rarity || "common"] || 0);
         if (rarityWeight <= 0) continue;
         const duplicatePenalty = usedTypeIds.includes(base.id) ? 0.18 : 1;
         const fillBias = options.fillOnly ? 1 / Math.max(1, cost) : 1 / Math.max(1, Math.sqrt(cost));
-        const weight = rarityWeight * enemyEconomyTierWeight(tier, plan) * duplicatePenalty * fillBias;
+        const weight = rarityWeight * tierWeight * duplicatePenalty * fillBias;
         candidates.push({ base, tier, cost, weight });
       }
     });
@@ -5422,12 +5634,14 @@
       if (!base || rarityWeight <= 0 || currentTier >= 4) return [];
       const entries = [];
       for (let tier = currentTier + 1; tier <= 4; tier += 1) {
+        const tierWeight = enemyEconomyTierWeight(tier, plan);
+        if (tierWeight <= 0) continue;
         const nextCost = enemyUnitEconomyCost(unit.typeId, tier, unit.enemySlot ?? 0);
         const upgradeCost = Math.max(0, nextCost - currentCost);
         if (upgradeCost <= 0 || upgradeCost > remaining) continue;
         const tierJump = tier - currentTier;
         const weight = rarityWeight
-          * enemyEconomyTierWeight(tier, plan)
+          * tierWeight
           * (1 + tierJump * 0.18)
           / Math.max(1, Math.sqrt(upgradeCost));
         entries.push({ index, base, tier, cost: upgradeCost, totalCost: nextCost, weight });
@@ -5496,6 +5710,10 @@
     return unit;
   }
 
+  function reserveEnemySupportBudgets(remaining, plan) {
+    return window.FoodAnimalsEnemyTeamRuntime.reserveEnemySupportBudgets(remaining, plan);
+  }
+
   function makeEnemyTeam(plan = makeEnemyPlan()) {
     if (plan.finalBoss) return makeFinalBossTeam(plan);
     if (plan.giraffeBoss) return makeGiraffeBossTeam(plan);
@@ -5521,15 +5739,19 @@
       unitSpend += candidate.cost;
       positionSpend += enemyPositionCost(slot);
     }
-    const upgradeStartRemaining = remaining;
-    remaining = upgradeEnemyUnitsByBudget(units, plan, remaining);
-    unitSpend += Math.max(0, upgradeStartRemaining - remaining);
+    const budgets = reserveEnemySupportBudgets(remaining, plan);
+    const upgradeRemaining = upgradeEnemyUnitsByBudget(units, plan, budgets.upgradeBudget);
+    unitSpend += Math.max(0, budgets.upgradeBudget - upgradeRemaining);
+    const allowDrinkSurplus = (plan.round || 1) >= 3;
+    const allowToppingSurplus = (plan.round || 1) >= 2;
+    const drinkSurplus = allowDrinkSurplus ? Math.floor(upgradeRemaining * 0.5) : 0;
+    const toppingSurplus = allowToppingSurplus ? (allowDrinkSurplus ? upgradeRemaining - drinkSurplus : upgradeRemaining) : 0;
     plan.count = units.length;
     plan.unitSpend = unitSpend;
     plan.positionSpend = positionSpend;
-    plan.unitBudgetRemaining = Math.max(0, remaining);
-    plan.drinkBudget = Math.max(0, remaining);
-    plan.toppingBudget = 0;
+    plan.unitBudgetRemaining = Math.max(0, upgradeRemaining);
+    plan.drinkBudget = Math.max(0, budgets.drinkReserve + drinkSurplus);
+    plan.toppingBudget = Math.max(0, budgets.toppingReserve + toppingSurplus);
     return units;
   }
 
@@ -5546,9 +5768,12 @@
       .filter((slot) => !reservedSlots.has(slot))
       .sort(() => random() - 0.5);
     const usedTypeIds = [GIRAFFE_BOSS_TYPE_ID];
-    let remaining = Math.max(0, plan.economyBudget || plan.unitBudget || 0);
+    const totalBudget = Math.max(0, plan.economyBudget || plan.unitBudget || 0);
+    const bossSlot = plan.bossSlot ?? GIRAFFE_BOSS_SLOT;
+    const bossBudgetShare = Math.min(totalBudget, enemyMinimumFillCostForSlot(bossSlot));
+    let remaining = Math.max(0, totalBudget - bossBudgetShare);
     const fillTargetCount = enemyAffordableFillCount(openSlots, remaining, Math.min(openSlots.length, Math.max(0, (plan.minimumUnitCount || boardSlots.length) - 1)));
-    let unitSpend = 0;
+    let unitSpend = bossBudgetShare;
     let positionSpend = enemyPositionCost(plan.bossSlot ?? GIRAFFE_BOSS_SLOT);
     const mobs = [];
     while (openSlots.length && mobs.length < fillTargetCount) {
@@ -5564,15 +5789,19 @@
       unitSpend += candidate.cost;
       positionSpend += enemyPositionCost(slot);
     }
-    const upgradeStartRemaining = remaining;
-    remaining = upgradeEnemyUnitsByBudget(mobs, plan, remaining);
-    unitSpend += Math.max(0, upgradeStartRemaining - remaining);
+    const budgets = reserveEnemySupportBudgets(remaining, plan);
+    const upgradeRemaining = upgradeEnemyUnitsByBudget(mobs, plan, budgets.upgradeBudget);
+    unitSpend += Math.max(0, budgets.upgradeBudget - upgradeRemaining);
+    const allowDrinkSurplus = (plan.round || 1) >= 3;
+    const allowToppingSurplus = (plan.round || 1) >= 2;
+    const drinkSurplus = allowDrinkSurplus ? Math.floor(upgradeRemaining * 0.5) : 0;
+    const toppingSurplus = allowToppingSurplus ? (allowDrinkSurplus ? upgradeRemaining - drinkSurplus : upgradeRemaining) : 0;
     plan.count = 1 + mobs.length;
     plan.unitSpend = unitSpend;
     plan.positionSpend = positionSpend;
-    plan.unitBudgetRemaining = Math.max(0, remaining);
-    plan.drinkBudget = Math.max(0, remaining);
-    plan.toppingBudget = 0;
+    plan.unitBudgetRemaining = Math.max(0, upgradeRemaining);
+    plan.drinkBudget = Math.max(0, budgets.drinkReserve + drinkSurplus);
+    plan.toppingBudget = Math.max(0, budgets.toppingReserve + toppingSurplus);
     return [boss, ...mobs];
   }
 
@@ -5664,7 +5893,7 @@
     plan.drinkSpend = spend;
     plan.drinkCount = count;
     plan.drinkBudgetRemaining = Math.max(0, remaining);
-    plan.toppingBudget = Math.max(0, remaining);
+    plan.toppingBudget = Math.max(0, (plan.toppingBudget || 0) + remaining);
     return drinks;
   }
 
@@ -5724,7 +5953,7 @@
   function isFinalBossBattleActive(battle = state.battle) {
     return Boolean(
       !isInfiniteMode()
-      && realityBroken()
+      && Boolean(state.realityBroken)
       && (
         battle?.enemyPlan?.finalBoss
         || isFinalBossRound(state.round)
@@ -5769,6 +5998,7 @@
   }
 
   function startBattle() {
+    if (mergeCutsceneBusy()) return;
     if (!window.FoodAnimalsBattleFlowRuntime.battleStartDecision({ phase: state.phase, allyCount: 1 }).ok) return;
     state.lastCombatLedger = null;
     state.postCombatBattle = null;
@@ -5797,6 +6027,11 @@
       allies,
       enemies,
       arenaPrepBuff: cloneRunValue(state.arenaPrepBuff),
+      preBattlePrepState: {
+        freeRolls: state.freeRolls,
+        rollsThisRound: state.rollsThisRound,
+        arenaHoldNotice: cloneRunValue(state.arenaHoldNotice),
+      },
       traitLevels: {
         ally: Object.fromEntries(traitSnapshotForUnits(allies).map((trait) => [trait.id, trait])),
         enemy: Object.fromEntries(traitSnapshotForUnits(enemies).map((trait) => [trait.id, trait])),
@@ -5821,8 +6056,10 @@
     applyPendingArenaRewardBuff(allies);
     applyBattleStartItemEffects(allies);
     applyBattleStartItemEffects(enemies);
-    applyBattleStartTraitEffects(allies, enemies);
-    applyBattleStartTraitEffects(enemies, allies);
+    applyBattleStartTraitOpening(allies, enemies);
+    applyBattleStartTraitOpening(enemies, allies);
+    applyBattleStartFreshEffects(allies);
+    applyBattleStartFreshEffects(enemies);
     applyBattleStartAbilities(allies, enemies);
     applyBattleStartAbilities(enemies, allies);
     recordCombatEvent(state.battle, {
@@ -5846,10 +6083,11 @@
     playGameSfx("battle-start");
   }
 
-  function applyDrinkEffects(units, drinks = state.drinks) {
-    drinks.forEach((drink, index) => {
+  function applyDrinkPassiveStats(units, drinks = state.drinks, options = {}) {
+    (drinks || []).forEach((drink, index) => {
       if (!isDrink(drink)) return;
       const slot = drinkSlots[index];
+      if (!slot) return;
       const affected = units.filter((unit) => !unit.dead && (slot.axis === "row" ? unit.row === slot.targetIndex : unit.col === slot.targetIndex));
       affected.forEach((unit) => {
         const paired = unitMatchesDrinkPair(unit, drink);
@@ -5879,8 +6117,16 @@
         if (abilityPowerPct) {
           unit.abilityPower = Math.max(unit.abilityPower + 1, Math.round(unit.abilityPower * (1 + abilityPowerPct)));
         }
-        spawnDrinkToss(state.battle, drink, index, unit, { kind: "line" });
+        options.onUnitApplied?.(drink, index, unit);
       });
+    });
+  }
+
+  function applyDrinkEffects(units, drinks = state.drinks) {
+    applyDrinkPassiveStats(units, drinks, {
+      onUnitApplied: (drink, index, unit) => {
+        spawnDrinkToss(state.battle, drink, index, unit, { kind: "line" });
+      },
     });
   }
 
@@ -5889,15 +6135,24 @@
   }
 
   function setTimedPctStatus(unit, key, pct, duration) {
-    const current = unit[key];
-    unit[key] = {
-      remaining: Math.max(current?.remaining || 0, duration),
-      pct: Math.max(current?.pct || 0, pct),
-    };
+    return window.FoodAnimalsStatusRuntime.setTimedPctStatus(unit, key, pct, duration);
+  }
+
+  function setTimedRemaining(unit, key, duration) {
+    return window.FoodAnimalsStatusRuntime.setTimedRemaining(unit, key, duration);
+  }
+
+  function setTimedMark(unit, options = {}) {
+    return window.FoodAnimalsStatusRuntime.setTimedMark(unit, options);
+  }
+
+  function setTimedAntiSupport(unit, options = {}) {
+    return window.FoodAnimalsStatusRuntime.setTimedAntiSupport(unit, options);
   }
 
   function updateDrinkPulses(battle, dt) {
     applyDrinkPulsesForSide(battle, "ally", dt);
+    if (battleOutcome(battle)) return;
     applyDrinkPulsesForSide(battle, "enemy", dt);
   }
 
@@ -5905,56 +6160,67 @@
     const drinks = side === "ally" ? battle.allyDrinks : battle.enemyDrinks;
     const allies = side === "ally" ? battle.allies : battle.enemies;
     const enemies = side === "ally" ? battle.enemies : battle.allies;
-    drinks?.forEach((drink, index) => {
-      if (!drinkPulseUnlocked(drink)) return;
+    if (!drinks?.length) return;
+    for (let index = 0; index < drinks.length; index += 1) {
+      if (battleOutcome(battle)) break;
+      const drink = drinks[index];
+      if (!drinkPulseUnlocked(drink)) continue;
       const interval = drink.drinkPulseInterval || 5;
       drink.drinkPulseTimer = (drink.drinkPulseTimer ?? Math.min(2.5, interval)) - dt;
-      if (drink.drinkPulseTimer > 0) return;
+      if (drink.drinkPulseTimer > 0) continue;
       drink.drinkPulseTimer += interval;
-      applyDrinkPulse(battle, drink, index, allies, enemies);
-    });
+      applyDrinkPulse(battle, side, drink, index, allies, enemies);
+    }
   }
 
-  function applyDrinkPulse(battle, drink, index, allies, enemies) {
+  function applyDrinkPulse(battle, side, drink, index, allies, enemies) {
     const slot = drinkSlots[index];
     const lineAllies = drinkLaneUnits(allies, slot);
-    if (!lineAllies.length) return;
+    const realLineAllies = lineAllies.filter((unit) => !isDecoyUnit(unit));
+    if (!realLineAllies.length) return;
     const lineEnemies = drinkLaneUnits(enemies, slot);
-    drink.drinkPulseCount = (drink.drinkPulseCount || 0) + 1;
-    const scale = drinkPulseTierScale(drink) * drinkPulseLongFightScale(drink, battle);
+    const nextPulseCount = (drink.drinkPulseCount || 0) + 1;
+    const scale = drinkPulseTierScale(drink) * drinkPulseLongFightScale(drink, battle, nextPulseCount);
     const color = drink.accent || drink.color || "#7ec7e8";
     const duration = drink.drinkPulseDuration || 2.4;
     if (drink.drinkPulseType === "shield") {
+      drink.drinkPulseCount = nextPulseCount;
       triggerDrinkPulseAnimation(battle, drink);
-      lineAllies.forEach((unit) => {
+      realLineAllies.forEach((unit) => {
         const shield = Math.max(1, Math.round(unit.maxHp * (drink.drinkPulseShieldPct || 0.08) * scale));
-        if (grantShield(unit, shield)) spawnDrinkToss(battle, drink, index, unit, { kind: "shield" });
+        if (grantShield(unit, shield)) spawnDrinkToss(battle, drink, index, unit, { kind: "shield", side });
       });
       return;
     }
     if (drink.drinkPulseType === "haste") {
+      const hasteTargets = realLineAllies;
+      if (!hasteTargets.length) return;
+      drink.drinkPulseCount = nextPulseCount;
       triggerDrinkPulseAnimation(battle, drink);
-      lineAllies.forEach((unit) => {
+      hasteTargets.forEach((unit) => {
         setTimedPctStatus(unit, "haste", (drink.drinkPulseHastePct || 0.1) * scale, duration);
-        spawnDrinkToss(battle, drink, index, unit, { kind: "haste" });
+        spawnDrinkToss(battle, drink, index, unit, { kind: "haste", side });
       });
       return;
     }
     if (drink.drinkPulseType === "heal") {
-      const target = lineAllies
-        .filter((unit) => unit.hp < unit.maxHp)
+      const damaged = realLineAllies.filter((unit) => unit.hp < unit.maxHp);
+      const target = damaged
         .sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
       if (!target) return;
+      drink.drinkPulseCount = nextPulseCount;
       triggerDrinkPulseAnimation(battle, drink);
       const heal = Math.max(1, Math.round(target.maxHp * (drink.drinkPulseHealPct || 0.08) * scale));
-      if (healUnit(target, heal)) spawnDrinkToss(battle, drink, index, target, { kind: "heal" });
+      if (healUnit(target, heal)) spawnDrinkToss(battle, drink, index, target, { kind: "heal", side });
       return;
     }
     if (drink.drinkPulseType === "brine") {
       if (!lineEnemies.length) return;
+      drink.drinkPulseCount = nextPulseCount;
       triggerDrinkPulseAnimation(battle, drink);
-      const source = lineAllies[0];
-      lineEnemies.forEach((target) => {
+      const source = realLineAllies[0];
+      for (const target of lineEnemies) {
+        if (battleOutcome(battle)) break;
         const damage = Math.max(1, Math.round(target.maxHp * (drink.drinkPulseEnemyDamagePct || 0.03) * scale));
         applyDamage(target, damage, source, battle, {
           color,
@@ -5963,16 +6229,19 @@
           noItemTriggers: true,
           noProjectile: true,
         });
-        setTimedPctStatus(target, "attackSlow", (drink.drinkPulseAttackSlowPct || 0.14) * scale, duration);
-        spawnDrinkToss(battle, drink, index, target, { kind: "brine" });
-      });
+        if (!target.dead) setTimedPctStatus(target, "attackSlow", (drink.drinkPulseAttackSlowPct || 0.14) * scale, duration);
+        spawnDrinkToss(battle, drink, index, target, { kind: "brine", side });
+      }
       return;
     }
     if (drink.drinkPulseType === "attack_boost") {
+      const boostTargets = realLineAllies;
+      if (!boostTargets.length) return;
+      drink.drinkPulseCount = nextPulseCount;
       triggerDrinkPulseAnimation(battle, drink);
-      lineAllies.forEach((unit) => {
+      boostTargets.forEach((unit) => {
         setTimedPctStatus(unit, "attackBoost", (drink.drinkPulseAttackBoostPct || 0.1) * scale, duration);
-        spawnDrinkToss(battle, drink, index, unit, { kind: "attack_boost" });
+        spawnDrinkToss(battle, drink, index, unit, { kind: "attack_boost", side });
       });
     }
   }
@@ -5985,7 +6254,9 @@
   function spawnDrinkToss(battle, drink, index, target, options = {}) {
     if (!battle || !isDrink(drink) || !target || target.dead) return;
     const slot = drinkSlots[index];
-    const side = target.side === "enemy" ? "enemy" : "ally";
+    const side = options.side === "enemy" || options.side === "ally"
+      ? options.side
+      : (target.side === "enemy" ? "enemy" : "ally");
     const from = battleDrinkSlotPosition(side, slot);
     battle.drinkTosses = battle.drinkTosses || [];
     battle.drinkTosses.push({
@@ -6022,32 +6293,31 @@
   }
 
   function applyBattleStartItemEffects(units) {
-    [...units].forEach((unit) => {
+    const initialUnits = [...units];
+    initialUnits.forEach((unit) => {
       if (!unit?.item || unit.dead) return;
-      const summary = window.FoodAnimalsBattleItemRuntime.startItemEffectSummary(unit, units);
+      const summary = window.FoodAnimalsBattleItemRuntime.startItemEffectSummary(unit, initialUnits);
       if (unit.item.battleStartHpLossPct) {
         unit.hp = summary.hpAfterLoss;
       }
       if (unit.item.adjacentStartShieldPct) {
         summary.adjacentAllies.forEach((ally) => {
-          const shielded = grantShield(ally, summary.shieldAmount);
+          const shielded = grantShield(ally, summary.shieldAmount, { source: unit });
           if (shielded > 0) emitSupportFeedback(unit, ally, state.battle, unit.item.accent || "#9a5b1d");
         });
       }
       if (unit.item.adjacentStartAttackBuffPct) {
         summary.adjacentAllies.forEach((ally) => {
-          ally.attackBoost = {
-            remaining: summary.attackBoostDuration,
-            pct: summary.attackBoost,
-          };
+          setTimedPctStatus(ally, "attackBoost", summary.attackBoost, summary.attackBoostDuration);
           emitSupportFeedback(unit, ally, state.battle, unit.item.accent || "#d7a64e");
         });
       }
-      if (unit.item.decoyHpPct) {
-        const decoy = makeItemDecoy(unit);
-        units.push(decoy);
-        emitSupportFeedback(unit, decoy, state.battle, unit.item.accent || "#d6b88a");
-      }
+    });
+    initialUnits.forEach((unit) => {
+      if (!unit?.item || unit.dead || !unit.item.decoyHpPct) return;
+      const decoy = makeItemDecoy(unit);
+      units.push(decoy);
+      emitSupportFeedback(unit, decoy, state.battle, unit.item.accent || "#d6b88a");
     });
   }
 
@@ -6076,9 +6346,10 @@
       slot: source.slot,
       col: source.col,
       row: source.row,
-      x: source.x + (source.side === "ally" ? -28 : 28),
+      x: source.x + (source.side === "ally" ? 28 : -28),
       y: source.y + 28,
       dead: false,
+      isDecoy: true,
       ignoreTraits: true,
       itemDecoySourceUid: source.uid,
       crumbleDamage: source.item.decoyCrumbleDamagePct
@@ -6105,6 +6376,7 @@
     return units.some((unit) => (
       unit
       && !unit.dead
+      && !isDecoyUnit(unit)
       && unit.side === side
       && unit.uid !== ignoreUid
       && unit.col === col
@@ -6139,8 +6411,9 @@
 
   function endBattle(won) {
     const completedRound = state.round;
-    const finalVictory = !isInfiniteMode() && won && completedRound === FINAL_VICTORY_ROUND && realityBroken();
-    const finalDefeat = !isInfiniteMode() && !won && completedRound === FINAL_VICTORY_ROUND && realityBroken();
+    const campaignRealityBroken = Boolean(state.realityBroken);
+    const finalVictory = !isInfiniteMode() && won && completedRound === FINAL_VICTORY_ROUND && campaignRealityBroken;
+    const finalDefeat = !isInfiniteMode() && !won && completedRound === FINAL_VICTORY_ROUND && campaignRealityBroken;
     const damage = won ? 0 : finalDefeat ? state.hearts : roundLossDamage(state.round);
     if (!won) state.hearts = Math.max(0, state.hearts - damage);
     if (won) {
@@ -6152,6 +6425,14 @@
     }
     const income = calculateRoundIncome(won);
     applyPostBattleAnimalEffects(won);
+    const defeatedUnits = won ? state.battle.enemies : state.battle.allies;
+    (defeatedUnits || []).forEach((unit) => {
+      if (isDecoyUnit(unit) && !unit.dead) {
+        unit.dead = true;
+        unit.hp = 0;
+        unit.shield = 0;
+      }
+    });
     captureCombatLedgerFrame(state.battle, won ? "win" : "loss");
     state.lastCombatLedger = summarizeCombatLedger(state.battle, won, damage);
     state.combatLedgerReview = {
@@ -6160,16 +6441,16 @@
       filter: "all",
       frameIndex: Math.max(0, (state.lastCombatLedger?.frames?.length || 1) - 1),
       logScrollOffset: 0,
+      participantScrollOffset: 0,
       focusedEventSeq: null,
       eventTypeFilters: { damage: true, support: true, ko: true, control: true },
       bigMomentsOnly: false,
     };
     state.gold = Math.min(ECONOMY.maxGold, state.gold + income.total);
     state.lastIncome = income;
-    const retryFinalBoss = !isInfiniteMode() && !won && completedRound === FINAL_VICTORY_ROUND && realityBroken() && state.hearts > 0;
     const retryGiraffeBoss = !isInfiniteMode() && !won && completedRound === GIRAFFE_BOSS_ROUND;
     const defeatWithHealth = !won && state.hearts > 0;
-    if (window.FoodAnimalsBattleFlowRuntime.shouldAdvanceRound({ retryGiraffeBoss, retryFinalBoss, finalDefeat, defeatWithHealth })) state.round += 1;
+    if (window.FoodAnimalsBattleFlowRuntime.shouldAdvanceRound({ retryGiraffeBoss, retryFinalBoss: false, finalDefeat, defeatWithHealth })) state.round += 1;
     const justBrokeReality = !isInfiniteMode() && !state.realityBroken && state.round >= REALITY_BREAK_ROUND;
     if (justBrokeReality) triggerRealityBreak();
     if (justBrokeReality && won && completedRound === GIRAFFE_BOSS_ROUND) {
@@ -6184,7 +6465,7 @@
       ? "Command lattice severed. Nursery sector unlocked."
       : state.hearts > 0
       ? realityBroken()
-        ? `${won ? "Relay opened" : retryFinalBoss ? "Overmind still active" : "Hull breach"} +${income.total} scrap - choose salvage`
+        ? `${won ? "Relay opened" : "Hull breach"} +${income.total} scrap - choose salvage`
         : `${won ? "Pattern holds" : retryGiraffeBoss ? "Giraffe still active" : "Pattern breaks"} +${income.total} coins - choose a reward`
       : realityBroken() ? "Core offline" : "Run over";
     if (justBrokeReality && state.hearts > 0) state.message = "ILLUSION FAILURE - combat layer exposed";
@@ -6223,8 +6504,8 @@
 
   function combatLedgerLabels() {
     return {
-      name: displayUnitFormName,
-      short: displayUnitShort,
+      name: (unit) => (isDecoyUnit(unit) ? unit.name || "Decoy" : displayUnitFormName(unit)),
+      short: (unit) => (isDecoyUnit(unit) ? unit.short || unit.name || "Decoy" : displayUnitShort(unit)),
     };
   }
 
@@ -6429,15 +6710,15 @@
 
   function scaledGoldRewardAmount(won) {
     const level = rewardShopLevel();
-    const winAmounts = [0, 20, 26, 40, 52, 72];
-    const lossAmounts = [0, 12, 16, 28, 36, 52];
+    const winAmounts = [0, 20, 26, 40, 52, 72, 92];
+    const lossAmounts = [0, 12, 16, 28, 36, 52, 68];
     return window.FoodAnimalsRewardRuntime.amountForLevel(level, won, { win: winAmounts, loss: lossAmounts });
   }
 
   function scaledArenaPurseAmount(won) {
     const level = rewardShopLevel();
-    const winAmounts = [0, 14, 20, 36, 48, 68];
-    const lossAmounts = [0, 10, 14, 24, 34, 48];
+    const winAmounts = [0, 14, 20, 36, 48, 68, 88];
+    const lossAmounts = [0, 10, 14, 24, 34, 48, 64];
     return window.FoodAnimalsRewardRuntime.amountForLevel(level, won, { win: winAmounts, loss: lossAmounts });
   }
 
@@ -6575,12 +6856,13 @@
     const shopRolledItem = shopItem();
     const tier = Math.max(itemTier(shopRolledItem?.tier), arenaRewardTier());
     const item = makeItem(shopRolledItem.id, tier);
+    const kindLabel = isDrink(item) ? drinkTerm({ lower: true }) : toppingTerm({ lower: true });
     return {
       type: "item",
       itemId: item.id,
       tier,
       title: `Free ${itemDisplayShort(item)}`,
-      body: `${arenaRewardTierText(tier)}${rarityInfo(item.rarity).label} ${toppingTerm({ lower: true })}. ${arenaRewardShopLevelText()}`,
+      body: `${arenaRewardTierText(tier)}${rarityInfo(item.rarity).label} ${kindLabel}. ${arenaRewardShopLevelText()}`,
       key: `item:${item.id}:${tier}`,
     };
   }
@@ -6747,7 +7029,18 @@
         arenaPurseReward(won),
       ]);
     }
-    pushFromRewardPool(choices, [goldReward(won), freeRollReward(won), shopSlotUnlockReward(), upgradeDiscountReward(), arenaScoutReward(), arenaPurseReward(won), arenaHoldReward()]);
+    const fallbackPool = [
+      goldReward(won),
+      freeRollReward(won),
+      shopSlotUnlockReward(),
+      upgradeDiscountReward(),
+      arenaScoutReward(),
+      arenaPurseReward(won),
+      arenaHoldReward(),
+    ];
+    while (choices.length < 3 && pushFromRewardPool(choices, fallbackPool)) {
+      // Keep filling unique fallback rewards up to 3 choices when storage is full.
+    }
     return choices.slice(0, 3);
   }
 
@@ -6847,7 +7140,7 @@
     return storyMilestoneEntries().find((milestone) => {
       if (state.seenStoryMilestones.includes(milestone.id)) return false;
       if (state.round !== milestone.round) return false;
-      if (milestone.requiresRealityBroken && !realityBroken()) return false;
+      if (milestone.requiresRealityBroken && !state.realityBroken) return false;
       return Array.isArray(milestone.beats) && milestone.beats.length > 0;
     }) || null;
   }
@@ -7105,11 +7398,11 @@
     }
   }
 
-  function drinkPulseLongFightScale(drink, battle) {
+  function drinkPulseLongFightScale(drink, battle, pulseCount = drink.drinkPulseCount || 0) {
     const rarityBonus = drink.rarity === "epic" ? 0.2 : drink.rarity === "rare" ? 0.14 : drink.rarity === "uncommon" ? 0.08 : 0;
     if (!rarityBonus) return 1;
     const lateBonus = battle.elapsed >= 15 ? rarityBonus : 0;
-    const thirdPulseBonus = drink.drinkPulseCount % 3 === 0 ? rarityBonus * 0.9 : 0;
+    const thirdPulseBonus = pulseCount > 0 && pulseCount % 3 === 0 ? rarityBonus * 0.9 : 0;
     return 1 + lateBonus + thirdPulseBonus;
   }
 
@@ -7220,7 +7513,7 @@
     if (window.FoodAnimalsResultRuntime.shouldReturnToMenuAfterResult({
       phase: state.phase,
       hearts: state.hearts,
-      realityBroken: realityBroken(),
+      realityBroken: Boolean(state.realityBroken),
     })) {
       return startShopReturnTransitionOverlay({
         source: "cozyDefeatReturn",
@@ -7262,7 +7555,7 @@
 
   function startRebootTransition(options = {}) {
     const fromVictoryCutscene = Boolean(options.fromVictoryCutscene);
-    if ((!fromVictoryCutscene && !realityBroken()) || state.rebootTransition) return false;
+    if ((!fromVictoryCutscene && !state.realityBroken) || state.rebootTransition) return false;
     state.rebootTransition = window.FoodAnimalsVictoryRebootRuntime.rebootTransition({
       duration: REBOOT_STATIC_FADE_SECONDS,
       resetAtPct: REBOOT_STATIC_RESET_AT,
@@ -7342,8 +7635,7 @@
   }
 
   function completeRebootTransitionReset(transition) {
-    state.realityOverride = false;
-    resetGame();
+    resetGame({ realityOverride: false });
     state.rebootTransition = {
       ...transition,
       resetDone: true,
@@ -7353,8 +7645,9 @@
     state.message = "Cozy mode restored";
   }
 
-  function resetGame() {
+  function resetGame(options = {}) {
     state.phase = "prep";
+    state.runConcluded = false;
     state.endingPending = false;
     state.runMode = initialRunMode();
     state.round = 1;
@@ -7371,6 +7664,9 @@
     state.board = Array(boardSlots.length).fill(null);
     state.drinks = Array(drinkSlots.length).fill(null);
     state.selected = null;
+    state.hover = null;
+    state.pointer = null;
+    state.tooltipTargets = [];
     state.drag = null;
     state.battle = null;
     state.postCombatBattle = null;
@@ -7390,7 +7686,7 @@
     state.lossStreak = 0;
     state.lastIncome = null;
     state.itemDiscountUsed = false;
-    state.realityOverride = initialRealityOverride();
+    state.realityOverride = options.realityOverride !== undefined ? options.realityOverride : initialRealityOverride();
     state.realityBroken = false;
     state.realityBreakTimer = 0;
     state.postGiraffeHorrorTransition = null;
@@ -7406,10 +7702,21 @@
     state.victoryCutscene = null;
     state.activeStory = null;
     state.seenStoryMilestones = [];
+    state.codexOpen = false;
+    if (state.codexPreview) state.codexPreview.dragging = false;
+    state.mergeCutscene = null;
+    pendingMergeCutsceneCommit = null;
+    pendingMergeCutsceneQueue = [];
+    teamIntelView.offset = 0;
+    teamIntelView.drag = null;
+    ledgerParticipantScrollDrag = null;
+    lastSilentSnapshotFingerprint = "";
+    activeRunAutosaveTimer = 0;
     state.optionsMenu = { open: false, selected: "resume", savedAt: null, dragSlider: null };
     clearParticles();
     state.log = [];
     refreshShop(true);
+    ensureEnemyPreview();
   }
 
   function moldDamagePct(stacks) {
@@ -7465,12 +7772,19 @@
       unit.moldStacks = battle.moldStacks;
       const damage = Math.max(1, Math.round(unit.maxHp * damagePct));
       unit.hp = Math.max(0, unit.hp - damage);
+      if (unit.pendingVisualImpactCount > 0 && Number.isFinite(unit.visualHp)) {
+        unit.visualHp = Math.max(unit.hp, unit.visualHp - damage);
+      }
       battle.moldTotalDamage = (battle.moldTotalDamage || 0) + damage;
       recordCombatDamage(battle, null, unit, damage, 0, { silentSfx: true });
       burst({ x: unit.x, y: unit.y }, moldStyle.color);
       if (unit.hp <= 0 && !unit.dead) {
         unit.dead = true;
         unit.shield = 0;
+        unit.visualDefeatPending = false;
+        delete unit.pendingVisualImpactCount;
+        delete unit.visualHp;
+        delete unit.visualShield;
         recordCombatKo(battle, null, unit);
         defeatExplosion(unit);
       }
@@ -7480,9 +7794,10 @@
   function updateBattleMold(battle) {
     if (!battle) return;
     if (battle.moldNextTick == null) battle.moldNextTick = MOLD_START_SECONDS;
-    while (battle.elapsed >= battle.moldNextTick && !battle.result) {
+    while (battle.elapsed >= battle.moldNextTick && !battle.result && !battle.outcomePresentation) {
       applyMoldTick(battle);
       battle.moldNextTick += MOLD_TICK_SECONDS;
+      if (battleOutcome(battle)) break;
     }
   }
 
@@ -7490,23 +7805,40 @@
     const battle = state.battle;
     if (!battle || battle.result) return;
     battle.elapsed += dt;
+    const beginOutcomePresentationIfDecided = () => {
+      if (battle.outcomePresentation) return true;
+      const outcome = battleOutcome(battle);
+      if (!outcome) return false;
+      battle.outcomePresentation = {
+        result: outcome,
+        remaining: BATTLE_OUTCOME_PRESENTATION_HOLD_SECONDS,
+      };
+      return true;
+    };
     // Once decided, only presentation advances; damage and support cannot change the result.
     if (!battle.outcomePresentation) {
       updateBattleStatuses(battle, dt);
-      updateBattleMold(battle);
-      updateDrinkPulses(battle, dt);
-      combatUnitScratch.length = 0;
-      appendLivingUnits(combatUnitScratch, battle.allies);
-      appendLivingUnits(combatUnitScratch, battle.enemies);
-      for (const unit of combatUnitScratch) {
-        if (unit.dead) continue;
-        unit.cooldown -= dt * attackClockMultiplier(unit);
-        if (unit.cooldown > 0) continue;
-        combatFoeScratch.length = 0;
-        appendLivingUnits(combatFoeScratch, unit.side === "ally" ? battle.enemies : battle.allies);
-        if (combatFoeScratch.length === 0) continue;
-        unit.cooldown = unit.speed;
-        performCombatAction(unit, battle, combatFoeScratch);
+      if (!beginOutcomePresentationIfDecided()) {
+        updateBattleMold(battle);
+      }
+      if (!beginOutcomePresentationIfDecided()) {
+        updateDrinkPulses(battle, dt);
+      }
+      if (!beginOutcomePresentationIfDecided()) {
+        combatUnitScratch.length = 0;
+        appendLivingUnits(combatUnitScratch, battle.allies);
+        appendLivingUnits(combatUnitScratch, battle.enemies);
+        for (const unit of combatUnitScratch) {
+          if (unit.dead) continue;
+          unit.cooldown -= dt * attackClockMultiplier(unit);
+          if (unit.cooldown > 0) continue;
+          combatFoeScratch.length = 0;
+          appendLivingUnits(combatFoeScratch, unit.side === "ally" ? battle.enemies : battle.allies);
+          if (combatFoeScratch.length === 0) continue;
+          unit.cooldown = Math.max(0, unit.cooldown + unit.speed);
+          performCombatAction(unit, battle, combatFoeScratch);
+          if (beginOutcomePresentationIfDecided()) break;
+        }
       }
     }
     const hadPendingImpacts = window.FoodAnimalsBattleCanvas.hasPendingProjectileImpacts(battle.attacks);
@@ -7518,12 +7850,7 @@
     });
     captureDueCombatLedgerFrames(battle);
     if (!battle.outcomePresentation) {
-      const outcome = battleOutcome(battle);
-      if (!outcome) return;
-      battle.outcomePresentation = {
-        result: outcome,
-        remaining: BATTLE_OUTCOME_PRESENTATION_HOLD_SECONDS,
-      };
+      beginOutcomePresentationIfDecided();
       return;
     }
     if (hadPendingImpacts) return;
@@ -7543,10 +7870,24 @@
     return target;
   }
 
+  function isDecoyUnit(unit) {
+    return window.FoodAnimalsBattleAbilityRuntime.isDecoyUnit(unit);
+  }
+
+  function preferNonDecoys(units) {
+    return window.FoodAnimalsBattleAbilityRuntime.preferNonDecoys(units);
+  }
+
+  function sideDefeated(units) {
+    const living = (units || []).filter((unit) => !unit.dead);
+    if (living.length === 0) return true;
+    return living.every((unit) => isDecoyUnit(unit));
+  }
+
   function battleOutcome(battle) {
     if (isGiraffeBossRound(state.round) && battle.elapsed > BATTLE_TIMEOUT_SECONDS) return "loss";
-    if (battle.enemies.every((unit) => unit.dead)) return "win";
-    if (battle.allies.every((unit) => unit.dead)) return "loss";
+    if (sideDefeated(battle.enemies)) return "win";
+    if (sideDefeated(battle.allies)) return "loss";
     if (battle.elapsed > BATTLE_TIMEOUT_SECONDS) return "loss";
     return null;
   }
@@ -7571,17 +7912,18 @@
   function updateBattleStatuses(battle, dt) {
     combatUnitScratch.length = 0;
     combatUnitScratch.push(...battle.allies, ...battle.enemies);
-    combatUnitScratch.forEach((unit) => {
-      if (unit.dead) return;
+    for (const unit of combatUnitScratch) {
+      if (battleOutcome(battle)) break;
+      if (unit.dead) continue;
       const negativeDt = window.FoodAnimalsStatusRuntime.negativeStatusStep(dt, {
         itemReductionPct: unit.item?.statusDurationReductionPct || 0,
         arenaMultiplier: arenaStatusClearMultiplier(unit),
         freshStage: activeTraitStage(unit, "fresh"),
       });
-      if (hasNegativeStatus(unit) && unit.item?.firstDebuffCleanseHealPct && !unit.firstDebuffCleanseUsed) {
+      if (hasCleanseableNegativeStatus(unit) && unit.item?.firstDebuffCleanseHealPct && !unit.firstDebuffCleanseUsed) {
         unit.firstDebuffCleanseUsed = true;
         cleanseUnit(unit);
-        healUnit(unit, Math.max(1, Math.round(unit.maxHp * unit.item.firstDebuffCleanseHealPct)));
+        healUnit(unit, Math.max(1, Math.round(unit.maxHp * unit.item.firstDebuffCleanseHealPct)), { source: unit });
         burst({ x: unit.x, y: unit.y }, unit.item.accent || "#2e6f2b");
       }
       if (unit.burn) {
@@ -7596,9 +7938,10 @@
             noItemTriggers: true,
           });
         }
-        if (unit.burn.remaining <= 0) unit.burn = null;
+        if (unit.burn && unit.burn.remaining <= 0) unit.burn = null;
       }
-      if (unit.dead) return;
+      if (battleOutcome(battle)) break;
+      if (unit.dead) continue;
       if (unit.mark) {
         unit.mark.remaining -= negativeDt;
         if (unit.mark.remaining <= 0) unit.mark = null;
@@ -7632,7 +7975,8 @@
         if (unit.slowed.remaining <= 0) unit.slowed = null;
       }
       updateLongFightUnitPulses(unit, battle, dt);
-      if (unit.dead) return;
+      if (battleOutcome(battle)) break;
+      if (unit.dead) continue;
       if (unit.item?.periodicDamage) {
         unit.periodicItemTick = (unit.periodicItemTick ?? (unit.item.periodicInterval || 3)) - dt;
         if (unit.periodicItemTick <= 0) {
@@ -7649,17 +7993,15 @@
           }
         }
       }
-      if (unit.dead) return;
+      if (battleOutcome(battle)) break;
+      if (unit.dead) continue;
       if (unit.item?.teamHastePct) {
         unit.teamHasteTick = (unit.teamHasteTick ?? (unit.item.teamHasteInterval || 5)) - dt;
         if (unit.teamHasteTick <= 0) {
           unit.teamHasteTick += unit.item.teamHasteInterval || 5;
           const allies = (unit.side === "enemy" ? battle.enemies : battle.allies).filter((ally) => !ally.dead);
           allies.forEach((ally) => {
-            ally.haste = {
-              remaining: unit.item.teamHasteDuration || 2.5,
-              pct: unit.item.teamHastePct,
-            };
+            setTimedPctStatus(ally, "haste", unit.item.teamHastePct, unit.item.teamHasteDuration || 2.5);
             burst({ x: ally.x, y: ally.y }, unit.item.accent || "#d8c27a");
           });
         }
@@ -7676,14 +8018,15 @@
           });
         }
       }
-      if (unit.dead) return;
+      if (battleOutcome(battle)) break;
+      if (unit.dead) continue;
       if (unit.item?.lateFightDamagePct) {
         const start = unit.item.lateFightStart || 8;
         const interval = unit.item.lateFightInterval || 4;
         const maxStacks = unit.item.lateFightMaxStacks || 4;
         unit.lateFightStacks = battle.elapsed >= start ? Math.min(maxStacks, 1 + Math.floor((battle.elapsed - start) / interval)) : 0;
       }
-    });
+    }
   }
 
   function updateLongFightUnitPulses(unit, battle, dt) {
@@ -7730,7 +8073,7 @@
 
   function adjacentLivingAllies(unit, battle) {
     const allies = unit.side === "enemy" ? battle.enemies : battle.allies;
-    return allies.filter((ally) => !ally.dead && isAdjacentSlot(unit, ally));
+    return allies.filter((ally) => !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally));
   }
 
   function updateAdjacentItemPulse(unit, battle, dt) {
@@ -7789,7 +8132,7 @@
       return;
     }
     const target = allies
-      .filter((ally) => !ally.dead)
+      .filter((ally) => !ally.dead && !isDecoyUnit(ally))
       .sort((a, b) => (a.attackBoost?.pct || 0) - (b.attackBoost?.pct || 0) || a.hp / a.maxHp - b.hp / b.maxHp)[0];
     if (!target) return;
     setTimedPctStatus(target, "attackBoost", Math.min(0.12, 0.04 + unit.tier * 0.015), 2.8);
@@ -7802,15 +8145,15 @@
       const hasDecoy = allies.some((ally) => !ally.dead && ally.decoySourceUid === unit.uid);
       if (hasDecoy) {
         unit.gingerDecoyRebuildTick = gingerDecoyRebuildInterval(unit);
-        return;
+      } else {
+        unit.gingerDecoyRebuildTick = (unit.gingerDecoyRebuildTick ?? gingerDecoyRebuildInterval(unit)) - dt;
+        if (unit.gingerDecoyRebuildTick <= 0) {
+          unit.gingerDecoyRebuildTick = gingerDecoyRebuildInterval(unit);
+          const decoy = makeGingerDecoy(unit);
+          allies.push(decoy);
+          emitSupportFeedback(unit, decoy, battle, "#f5f0df");
+        }
       }
-      unit.gingerDecoyRebuildTick = (unit.gingerDecoyRebuildTick ?? gingerDecoyRebuildInterval(unit)) - dt;
-      if (unit.gingerDecoyRebuildTick > 0) return;
-      unit.gingerDecoyRebuildTick = gingerDecoyRebuildInterval(unit);
-      const decoy = makeGingerDecoy(unit);
-      allies.push(decoy);
-      emitSupportFeedback(unit, decoy, battle, "#f5f0df");
-      return;
     }
     if (!unit.item?.decoyHpPct || !unit.item.decoyRebuildInterval) return;
     const hasItemDecoy = allies.some((ally) => !ally.dead && ally.itemDecoySourceUid === unit.uid);
@@ -7864,6 +8207,7 @@
   }
 
   function performCombatAction(unit, battle, foes) {
+    if (!unit || unit.dead) return;
     const allies = unit.side === "ally" ? battle.allies : battle.enemies;
     if (unit.ability === "heal") {
       const friend = weakestDamaged(allies);
@@ -7892,10 +8236,7 @@
         cleanseUnit(friend);
         const healed = healUnit(friend, supportAmount(unit, lemonCleanseHeal(unit)), { source: unit });
         grantShield(friend, supportAmount(unit, lemonCleanseShield(unit)), { source: unit });
-        friend.haste = {
-          remaining: 2.5,
-          pct: lemonCleanseHaste(unit),
-        };
+        setTimedPctStatus(friend, "haste", lemonCleanseHaste(unit), 2.5);
         applySupportItem(unit, friend);
         applyExtraAdjacentHeal(unit, friend, healed, allies);
         emitSupportProjectile(unit, friend, battle, "#f2dc5d");
@@ -7906,10 +8247,7 @@
       if (backup) {
         const healed = healUnit(backup, supportAmount(unit, lemonCleanseHeal(unit)), { source: unit });
         const shielded = grantShield(backup, supportAmount(unit, lemonCleanseShield(unit)), { source: unit });
-        backup.haste = {
-          remaining: 2.5,
-          pct: lemonCleanseHaste(unit),
-        };
+        setTimedPctStatus(backup, "haste", lemonCleanseHaste(unit), 2.5);
         applySupportItem(unit, backup);
         applyExtraAdjacentHeal(unit, backup, healed, allies);
         if (healed > 0 || shielded > 0) emitSupportProjectile(unit, backup, battle, "#f2dc5d");
@@ -7921,18 +8259,80 @@
     const target = chooseTarget(unit, foes);
     if (!target) return;
 
+    if (consumeFirstHitRedirect(unit, target, battle)) {
+      if (unit.ability === "giraffe_boss_glitch") unit.giraffeAttackCount = (unit.giraffeAttackCount || 0) + 1;
+      else if (unit.ability === "neural_overmind") unit.overmindAttackCount = (unit.overmindAttackCount || 0) + 1;
+      else if (unit.ability === "pull_start") unit.krakenAttackCount = (unit.krakenAttackCount || 0) + 1;
+      else if (unit.ability === "pearl_stun") unit.pearlAttackCount = (unit.pearlAttackCount || 0) + 1;
+      else if (unit.ability === "kernel_combo") unit.kernelStacks = Math.min(popcornMaxStacks(unit), (unit.kernelStacks || 0) + 1);
+      else if (unit.ability === "bagel_build") {
+        const eligibleBuildAllies = allies.filter((ally) => !ally.dead && (isAdjacentSlot(unit, ally) || ally.col === FRONT_COL));
+        preferNonDecoys(eligibleBuildAllies)
+          .sort((a, b) => (a.shield || 0) - (b.shield || 0))
+          .slice(0, 2)
+          .forEach((ally) => {
+            const shielded = grantShield(ally, supportAmount(unit, bagelBuildShield(unit)), { source: unit });
+            applySupportItem(unit, ally);
+            if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#c98a3a");
+          });
+        burst({ x: unit.x, y: unit.y }, "#f0d56b");
+      } else if (unit.ability === "row_shield") {
+        const baseRowShield = supportAmount(unit, dumplingRowShield(unit));
+        const rowAllies = allies.filter((ally) => !ally.dead && !isDecoyUnit(ally) && ally.row === unit.row);
+        rowAllies.forEach((ally) => {
+          const shielded = grantShield(ally, baseRowShield, { source: unit });
+          applySupportItem(unit, ally);
+          if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#f0dcb8");
+        });
+        if (rowAllies.length > 0 && baseRowShield > 0 && unit.item?.extraAdjacentHealPct) {
+          const offRowAdj = preferNonDecoys(
+            allies.filter((ally) => !ally.dead && ally.row !== unit.row && isAdjacentSlot(unit, ally)),
+          ).sort((a, b) => (a.shield || 0) - (b.shield || 0))[0];
+          if (offRowAdj) {
+            const splashShield = grantShield(offRowAdj, Math.max(1, Math.round(baseRowShield * unit.item.extraAdjacentHealPct)), { source: unit });
+            if (splashShield > 0) emitSupportFeedback(unit, offRowAdj, battle, unit.item.accent || "#7a5635");
+          }
+        }
+        burst({ x: unit.x, y: unit.y }, "#f0dcb8");
+      } else if (unit.ability === "formation_captain") {
+        formationAllies(unit, allies).forEach((ally) => {
+          const shielded = grantShield(ally, supportAmount(unit, formationShield(unit)), { source: unit });
+          setTimedPctStatus(ally, "attackBoost", formationAttackBoost(unit), formationBuffDuration(unit));
+          applySupportItem(unit, ally);
+          if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#d84a3a");
+        });
+        burst({ x: unit.x, y: unit.y }, "#6fae48");
+      } else if (unit.ability === "iceberg_lock") {
+        const shielded = grantShield(unit, supportAmount(unit, oysterLockShield(unit)), { source: unit });
+        if (shielded > 0) burst({ x: unit.x, y: unit.y }, "#d8f2ff");
+      } else if (unit.ability === "taunt_guard") {
+        unit.taunt = { remaining: Math.max(unit.taunt?.remaining || 0, tauntDuration(unit)) };
+        const shielded = grantShield(unit, supportAmount(unit, tauntGuardShield(unit)), { noShare: true, source: unit });
+        if (shielded > 0) burst({ x: unit.x, y: unit.y }, "#d99043");
+      } else if (unit.ability === "guard") {
+        const friend = lowestShieldedAlly(allies);
+        if (friend) {
+          const shielded = grantShield(friend, supportAmount(unit, guardShield(unit)), { source: unit });
+          applySupportItem(unit, friend);
+          if (shielded > 0 && friend.uid !== unit.uid) emitSupportProjectile(unit, friend, battle, "#6fbf8f");
+          burst({ x: friend.x, y: friend.y }, "#6fbf8f");
+        }
+      }
+      applyOnAttackItem(unit, null, battle, foes);
+      return;
+    }
+
     if (unit.ability === "giraffe_boss_glitch") {
       unit.giraffeAttackCount = (unit.giraffeAttackCount || 0) + 1;
       applyDamage(target, unit.atk, unit, battle, {
         color: "#f8c55f",
         particleType: GIRAFFE_BOSS_TYPE_ID,
       });
+      if (unit.dead) return;
       if (!target.dead && unit.giraffeAttackCount % 3 === 0) {
-        applyCooldownDelay(target, 0.12, unit);
-        target.attackSlow = {
-          remaining: statusDuration(unit, 1.3),
-          pct: 0.07,
-        };
+        if (applyCooldownDelay(target, 0.12, unit) > 0) {
+          setTimedPctStatus(target, "attackSlow", 0.07, statusDuration(unit, 1.3));
+        }
       }
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -7944,26 +8344,27 @@
         color: "#18f0ff",
         particleType: FINAL_BOSS_TYPE_ID,
       });
+      if (unit.dead) return;
       if (!target.dead) {
-        applyCooldownDelay(target, 0.2, unit);
-        target.attackSlow = {
-          remaining: statusDuration(unit, 2.4),
-          pct: 0.14,
-        };
+        if (applyCooldownDelay(target, 0.2, unit) > 0) {
+          setTimedPctStatus(target, "attackSlow", 0.14, statusDuration(unit, 2.4));
+        }
       }
       if (unit.overmindAttackCount % 3 === 0) {
-        foes
-          .filter((foe) => !foe.dead && foe.uid !== target.uid && foe.row === target.row)
-          .slice(0, 2)
-          .forEach((foe) => {
-            applyDamage(foe, Math.max(1, Math.round(unit.atk * 0.42)), unit, battle, {
-              color: "#ff334f",
-              particleType: FINAL_BOSS_TYPE_ID,
-              status: true,
-            });
-            if (!foe.dead) applyCooldownDelay(foe, 0.12, unit);
+        for (const foe of foes.filter((candidate) => !candidate.dead && candidate.uid !== target.uid && candidate.row === target.row).slice(0, 2)) {
+          if (unit.dead) return;
+          applyDamage(foe, Math.max(1, Math.round(unit.atk * 0.42)), unit, battle, {
+            color: "#ff334f",
+            particleType: FINAL_BOSS_TYPE_ID,
+            secondaryHit: true,
+            noItemTriggers: true,
+            consumeHitCharges: false,
+            kind: "splash",
           });
+          if (!foe.dead) applyCooldownDelay(foe, 0.12, unit);
+        }
       }
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
@@ -7973,13 +8374,10 @@
         color: "#42f4ff",
         particleType: FINAL_BOSS_MINION_TYPE_ID,
       });
+      if (unit.dead) return;
       if (!target.dead) {
-        applyCooldownDelay(target, 0.08 + unit.tier * 0.015, unit);
-        if (unit.tier >= 3) {
-          target.attackSlow = {
-            remaining: statusDuration(unit, 1.4),
-            pct: 0.08,
-          };
+        if (applyCooldownDelay(target, 0.08 + unit.tier * 0.015, unit) > 0 && unit.tier >= 3) {
+          setTimedPctStatus(target, "attackSlow", 0.08, statusDuration(unit, 1.4));
         }
       }
       applyOnAttackItem(unit, target, battle, foes);
@@ -7990,41 +8388,71 @@
       const wounded = target.hp / target.maxHp <= 0.5;
       const bonus = wounded ? executeBonus(unit) : 0;
       applyDamage(target, unit.atk + bonus, unit, battle);
+      if (unit.dead) return;
+      if (wounded && unit.item?.supportHastePct) {
+        setTimedPctStatus(unit, "haste", unit.item.supportHastePct, unit.item.supportHasteDuration || 3);
+        burst({ x: unit.x, y: unit.y }, unit.item.accent || "#b56b12");
+      }
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "cleave") {
       applyDamage(target, unit.atk, unit, battle);
+      if (unit.dead) return;
       const splash = cleaveDamage(unit);
-      foes
-        .filter((foe) => !foe.dead && foe.uid !== target.uid && foe.col === target.col)
-        .forEach((foe) => applyDamage(foe, splash, unit, battle, { color: "#f1c84b" }));
+      for (const foe of foes.filter((candidate) => !candidate.dead && candidate.uid !== target.uid && candidate.col === target.col)) {
+        if (unit.dead) return;
+        applyDamage(foe, splash, unit, battle, {
+          color: "#f1c84b",
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "splash",
+        });
+      }
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "back_row") {
       applyDamage(target, unit.atk, unit, battle);
-      if (unit.item?.backRowTargeting) {
+      if (unit.dead) return;
+      if (unit.item?.backRowTargeting && !target.dead) {
         applyDamage(target, berryPretzelComboDamage(unit), unit, battle, {
           color: unit.item.accent || "#f1d270",
           particleType: unit.item.id,
-          status: true,
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "damage",
         });
+        if (unit.dead) return;
       }
       const extras = Math.min(unit.tier - 1, foes.length - 1);
       const volleyTargets = foes
         .filter((foe) => !foe.dead && foe.uid !== target.uid)
         .sort((a, b) => (a.col - b.col) || distSq(unit, a) - distSq(unit, b))
         .slice(0, extras);
-      volleyTargets.forEach((foe) => applyDamage(foe, volleyDamage(unit), unit, battle, { color: "#dd5ea8" }));
+      for (const foe of volleyTargets) {
+        if (unit.dead) return;
+        applyDamage(foe, volleyDamage(unit), unit, battle, {
+          color: "#dd5ea8",
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "damage",
+        });
+      }
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "slow") {
       applyDamage(target, unit.atk, unit, battle, { color: "#f0d56b" });
+      if (unit.dead) return;
       if (!target.dead) applyCooldownDelay(target, pretzelDelay(unit), unit);
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8033,13 +8461,13 @@
     if (unit.ability === "pepper_dash") {
       const backPressure = target.col === BACK_COL || target.burn;
       applyDamage(target, unit.atk + (backPressure ? pepperPokeBonus(unit) : 0), unit, battle, { color: "#f26a35" });
+      if (unit.dead) return;
       if (!target.dead) {
-        target.burn = {
+        applyBurn(target, {
           remaining: statusDuration(unit, pepperBurnDuration(unit)),
-          tick: 1,
           damage: pepperBurnDamage(unit),
           source: unit,
-        };
+        });
       }
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8049,31 +8477,41 @@
       const tough = target.shield > 0 || target.maxHp >= unit.maxHp * 1.15 || target.col === FRONT_COL;
       const bonus = tough ? armorBreakBonus(unit) : 0;
       applyDamage(target, unit.atk + bonus, unit, battle, { color: tough ? "#d9852f" : unit.accent });
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "shield_breaker") {
-      const stolen = target.shield > 0 ? Math.min(target.shield, shieldBreakSteal(unit)) : 0;
+      const targetHadShield = target.shield > 0;
+      const shieldBeforeSteal = window.FoodAnimalsBattleCanvas.unitPresentationState(target).shield;
+      const stolen = targetHadShield ? Math.min(target.shield, shieldBreakSteal(unit)) : 0;
       if (stolen > 0) {
         target.shield -= stolen;
-        recordCombatDamage(battle, unit, target, 0, stolen);
-        grantShield(unit, Math.max(1, Math.round(stolen * 0.75)), { noShare: true });
+        recordCombatDamage(battle, unit, target, 0, stolen, { silentSfx: true });
+        grantShield(unit, Math.max(1, Math.round(stolen * 0.75)), { noShare: true, source: unit });
         burst({ x: unit.x, y: unit.y }, "#5ea3b5");
       }
-      applyDamage(target, unit.atk + (stolen > 0 ? shieldBreakBonus(unit) : 0), unit, battle, { color: "#5ea3b5" });
+      applyDamage(target, unit.atk + (stolen > 0 ? shieldBreakBonus(unit) : 0), unit, battle, {
+        color: "#5ea3b5",
+        hadShield: targetHadShield,
+        shieldBeforeOverride: shieldBeforeSteal,
+        extraShieldDamage: stolen,
+      });
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "bagel_build") {
       applyDamage(target, unit.atk, unit, battle, { color: "#c98a3a" });
-      const buildTargets = allies
-        .filter((ally) => !ally.dead && (isAdjacentSlot(unit, ally) || ally.col === FRONT_COL))
+      if (unit.dead) return;
+      const eligibleBuildAllies = allies.filter((ally) => !ally.dead && (isAdjacentSlot(unit, ally) || ally.col === FRONT_COL));
+      const buildTargets = preferNonDecoys(eligibleBuildAllies)
         .sort((a, b) => (a.shield || 0) - (b.shield || 0))
         .slice(0, 2);
       buildTargets.forEach((ally) => {
-        const shielded = grantShield(ally, supportAmount(unit, bagelBuildShield(unit)));
+        const shielded = grantShield(ally, supportAmount(unit, bagelBuildShield(unit)), { source: unit });
         applySupportItem(unit, ally);
         if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#c98a3a");
       });
@@ -8085,18 +8523,18 @@
     if (unit.ability === "status_spread") {
       const bonus = hasNegativeStatus(target) ? kimchiStatusBonus(unit) : 0;
       applyDamage(target, unit.atk + bonus, unit, battle, { color: "#e65036" });
+      if (unit.dead) return;
       if (!target.dead) {
-        target.burn = {
+        applyBurn(target, {
           remaining: statusDuration(unit, kimchiBurnDuration(unit)),
-          tick: 1,
           damage: kimchiBurnDamage(unit),
           source: unit,
-        };
-        target.mark = {
+        });
+        setTimedMark(target, {
           sourceUid: unit.uid,
           remaining: statusDuration(unit, kimchiMarkDuration(unit)),
           damagePct: kimchiMarkPct(unit),
-        };
+        });
       }
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8104,22 +8542,28 @@
 
     if (unit.ability === "shakshuka_burn") {
       applyDamage(target, unit.atk + (target.burn ? shakshukaSplashDamage(unit) : 0), unit, battle, { color: "#e24822" });
+      if (unit.dead) return;
       const burnTargets = [target, ...foes.filter((foe) => !foe.dead && foe.uid !== target.uid && isAdjacentSlot(target, foe)).slice(0, unit.tier >= 3 ? 2 : 1)];
-      burnTargets.forEach((foe, index) => {
-        if (foe.dead) return;
-        foe.burn = {
+      for (let index = 0; index < burnTargets.length; index += 1) {
+        if (unit.dead) return;
+        const foe = burnTargets[index];
+        if (foe.dead) continue;
+        applyBurn(foe, {
           remaining: statusDuration(unit, shakshukaBurnDuration(unit)),
-          tick: 1,
           damage: Math.max(1, Math.round(shakshukaBurnDamage(unit) * (index === 0 ? 1 : 0.65))),
           source: unit,
-        };
+        });
         if (index > 0) {
           applyDamage(foe, shakshukaSplashDamage(unit), unit, battle, {
             color: "#f4d35e",
-            status: true,
+            secondaryHit: true,
+            noItemTriggers: true,
+            consumeHitCharges: false,
+            kind: "splash",
           });
         }
-      });
+      }
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
@@ -8127,23 +8571,26 @@
     if (unit.ability === "pull_start") {
       unit.krakenAttackCount = (unit.krakenAttackCount || 0) + 1;
       applyDamage(target, unit.atk, unit, battle, { color: unit.accent });
-      if (!target.dead && unit.krakenAttackCount % krakenCombatPullEvery(unit) === 0) {
-        if (applyCooldownDelay(target, Math.max(0.08, krakenPullDelay(unit) * 0.45), unit) > 0) {
-          target.slowed = { remaining: statusDuration(unit, 1.4) };
+      if (unit.dead) return;
+      if (unit.krakenAttackCount % krakenCombatPullEvery(unit) === 0) {
+        if (!target.dead && applyCooldownDelay(target, Math.max(0.08, krakenPullDelay(unit) * 0.45), unit) > 0) {
+          setTimedRemaining(target, "slowed", statusDuration(unit, 1.4));
         }
         applyKrakenPull(unit, foes);
       }
+      if (unit.dead) return;
       applyOnAttackItem(unit, target, battle, foes);
       return;
     }
 
     if (unit.ability === "sticky_lane") {
       applyDamage(target, unit.atk, unit, battle, { color: "#d8a64a" });
+      if (unit.dead) return;
       foes
-        .filter((foe) => !foe.dead && foe.col === target.col)
+        .filter((foe) => !foe.dead && !isDecoyUnit(foe) && foe.col === target.col)
         .forEach((foe) => {
           if (applyCooldownDelay(foe, waffleLaneDelay(unit), unit) > 0) {
-            foe.slowed = { remaining: statusDuration(unit, 1.4) };
+            setTimedRemaining(foe, "slowed", statusDuration(unit, 1.4));
           }
         });
       applyOnAttackItem(unit, target, battle, foes);
@@ -8160,15 +8607,13 @@
     if (unit.ability === "sour_aura") {
       const bonus = target.shield > 0 ? yogurtShieldCrackDamage(unit) : 0;
       applyDamage(target, unit.atk + bonus, unit, battle, { color: "#d6ecff" });
+      if (unit.dead) return;
       if (!target.dead) {
-        target.antiSupport = {
+        setTimedAntiSupport(target, {
           remaining: statusDuration(unit, yogurtSourDuration(unit)),
           reductionPct: yogurtSourPct(unit),
-        };
-        target.attackSlow = {
-          remaining: statusDuration(unit, unit.tier >= 3 ? 2 : 1.5),
-          pct: unit.tier >= 3 ? 0.16 : 0.1,
-        };
+        });
+        setTimedPctStatus(target, "attackSlow", unit.tier >= 3 ? 0.16 : 0.1, statusDuration(unit, unit.tier >= 3 ? 2 : 1.5));
       }
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8176,13 +8621,23 @@
 
     if (unit.ability === "row_shield") {
       applyDamage(target, unit.atk, unit, battle, { color: "#f0dcb8" });
-      allies
-        .filter((ally) => !ally.dead && ally.row === unit.row)
-        .forEach((ally) => {
-          const shielded = grantShield(ally, supportAmount(unit, dumplingRowShield(unit)));
-          applySupportItem(unit, ally);
-          if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#f0dcb8");
-        });
+      if (unit.dead) return;
+      const baseRowShield = supportAmount(unit, dumplingRowShield(unit));
+      const rowAllies = allies.filter((ally) => !ally.dead && !isDecoyUnit(ally) && ally.row === unit.row);
+      rowAllies.forEach((ally) => {
+        const shielded = grantShield(ally, baseRowShield, { source: unit });
+        applySupportItem(unit, ally);
+        if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#f0dcb8");
+      });
+      if (rowAllies.length > 0 && baseRowShield > 0 && unit.item?.extraAdjacentHealPct) {
+        const offRowAdj = preferNonDecoys(
+          allies.filter((ally) => !ally.dead && ally.row !== unit.row && isAdjacentSlot(unit, ally)),
+        ).sort((a, b) => (a.shield || 0) - (b.shield || 0))[0];
+        if (offRowAdj) {
+          const splashShield = grantShield(offRowAdj, Math.max(1, Math.round(baseRowShield * unit.item.extraAdjacentHealPct)), { source: unit });
+          if (splashShield > 0) emitSupportFeedback(unit, offRowAdj, battle, unit.item.accent || "#7a5635");
+        }
+      }
       burst({ x: unit.x, y: unit.y }, "#f0dcb8");
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8190,9 +8645,10 @@
 
     if (unit.ability === "formation_captain") {
       applyDamage(target, unit.atk, unit, battle, { color: "#d84a3a" });
+      if (unit.dead) return;
       formationAllies(unit, allies).forEach((ally) => {
-        const shielded = grantShield(ally, supportAmount(unit, formationShield(unit)));
-        ally.attackBoost = { remaining: formationBuffDuration(unit), pct: formationAttackBoost(unit) };
+        const shielded = grantShield(ally, supportAmount(unit, formationShield(unit)), { source: unit });
+        setTimedPctStatus(ally, "attackBoost", formationAttackBoost(unit), formationBuffDuration(unit));
         applySupportItem(unit, ally);
         if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, battle, "#d84a3a");
       });
@@ -8203,15 +8659,13 @@
 
     if (unit.ability === "iceberg_lock") {
       applyDamage(target, unit.atk, unit, battle, { color: "#7ec7e8" });
+      if (unit.dead) return;
       if (!target.dead) {
         if (applyCooldownDelay(target, oysterLockDelay(unit), unit) > 0) {
-          target.attackSlow = {
-            remaining: statusDuration(unit, 2.4 + unit.tier * 0.25),
-            pct: oysterSlowPct(unit),
-          };
+          setTimedPctStatus(target, "attackSlow", oysterSlowPct(unit), statusDuration(unit, 2.4 + unit.tier * 0.25));
         }
       }
-      const shielded = grantShield(unit, supportAmount(unit, oysterLockShield(unit)));
+      const shielded = grantShield(unit, supportAmount(unit, oysterLockShield(unit)), { source: unit });
       if (shielded > 0) burst({ x: unit.x, y: unit.y }, "#d8f2ff");
       applyOnAttackItem(unit, target, battle, foes);
       return;
@@ -8219,20 +8673,18 @@
 
     if (unit.ability === "pearl_stun") {
       applyDamage(target, unit.atk, unit, battle, { color: "#c99bd8" });
+      if (unit.dead) return;
       unit.pearlAttackCount = (unit.pearlAttackCount || 0) + 1;
       if (!target.dead && unit.pearlAttackCount % bobaStunEvery(unit) === 0) {
         if (applyCooldownDelay(target, bobaStunDelay(unit), unit) > 0) {
-          target.attackSlow = {
-            remaining: statusDuration(unit, bobaSlowDuration(unit)),
-            pct: bobaAttackSlow(unit),
-          };
+          setTimedPctStatus(target, "attackSlow", bobaAttackSlow(unit), statusDuration(unit, bobaSlowDuration(unit)));
         }
         const bounceTarget = foes
-          .filter((foe) => !foe.dead && foe.uid !== target.uid && isAdjacentSlot(target, foe))
+          .filter((foe) => !foe.dead && !isDecoyUnit(foe) && foe.uid !== target.uid && isAdjacentSlot(target, foe))
           .sort((a, b) => distSq(target, a) - distSq(target, b))[0];
         if (bounceTarget && unit.tier >= 3) {
           if (applyCooldownDelay(bounceTarget, Math.round(bobaStunDelay(unit) * 0.65 * 100) / 100, unit) > 0) {
-            bounceTarget.slowed = { remaining: statusDuration(unit, 1.2) };
+            setTimedRemaining(bounceTarget, "slowed", statusDuration(unit, 1.2));
           }
         }
       }
@@ -8241,16 +8693,18 @@
     }
 
     applyDamage(target, unit.atk, unit, battle);
+    if (unit.dead) return;
     applyOnAttackItem(unit, target, battle, foes);
+    if (unit.dead) return;
     if (unit.ability === "taunt_guard") {
-      unit.taunt = { remaining: tauntDuration(unit) };
-      const shielded = grantShield(unit, supportAmount(unit, tauntGuardShield(unit)), { noShare: true });
+      unit.taunt = { remaining: Math.max(unit.taunt?.remaining || 0, tauntDuration(unit)) };
+      const shielded = grantShield(unit, supportAmount(unit, tauntGuardShield(unit)), { noShare: true, source: unit });
       if (shielded > 0) burst({ x: unit.x, y: unit.y }, "#d99043");
     }
     if (unit.ability === "guard") {
       const friend = lowestShieldedAlly(allies);
       if (friend) {
-        const shielded = grantShield(friend, supportAmount(unit, guardShield(unit)));
+        const shielded = grantShield(friend, supportAmount(unit, guardShield(unit)), { source: unit });
         applySupportItem(unit, friend);
         if (shielded > 0 && friend.uid !== unit.uid) emitSupportProjectile(unit, friend, battle, "#6fbf8f");
         burst({ x: friend.x, y: friend.y }, "#6fbf8f");
@@ -8262,21 +8716,27 @@
     if (!unit?.item || unit.dead) return;
     unit.itemAttackCount = (unit.itemAttackCount || 0) + 1;
     if (unit.item.onAttackShieldPct) {
-      grantShield(unit, window.FoodAnimalsBattleItemRuntime.onAttackShield(unit));
+      grantShield(unit, window.FoodAnimalsBattleItemRuntime.onAttackShield(unit), { source: unit });
       burst({ x: unit.x, y: unit.y }, unit.item.accent || "#6fbf8f");
     }
     if (window.FoodAnimalsBattleItemRuntime.selfHealReady(unit)) {
-      healUnit(unit, window.FoodAnimalsBattleItemRuntime.selfHealAmount(unit));
+      healUnit(unit, window.FoodAnimalsBattleItemRuntime.selfHealAmount(unit), { source: unit });
       burst({ x: unit.x, y: unit.y }, unit.item.accent || "#4f8d2b");
     }
     if (target && battle && unit.item.splashDamagePct) {
       const splash = Math.max(1, Math.round(unit.atk * unit.item.splashDamagePct));
-      window.FoodAnimalsBattleItemRuntime.splashTargets(target, foes)
-        .forEach((foe) => applyDamage(foe, splash, unit, battle, {
+      for (const foe of window.FoodAnimalsBattleItemRuntime.splashTargets(target, foes)) {
+        if (unit.dead) return;
+        applyDamage(foe, splash, unit, battle, {
           color: unit.item.accent || "#c03b87",
           particleType: unit.item.id,
-          status: true,
-        }));
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "splash",
+        });
+      }
+      if (unit.dead) return;
     }
     if (target && battle && unit.item.bounceDamagePct) {
       const bounceTarget = window.FoodAnimalsBattleItemRuntime.nearestBounceTarget(target, foes, distSq);
@@ -8284,8 +8744,12 @@
         applyDamage(bounceTarget, Math.max(1, Math.round(unit.atk * unit.item.bounceDamagePct)), unit, battle, {
           color: unit.item.accent || "#c06417",
           particleType: unit.item.id,
-          status: true,
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "splash",
         });
+        if (unit.dead) return;
       }
     }
     if (target && battle && unit.item.pierceDamagePct) {
@@ -8294,73 +8758,79 @@
         applyDamage(pierceTarget, Math.max(1, Math.round(unit.atk * unit.item.pierceDamagePct)), unit, battle, {
           color: unit.item.accent || "#8c4e1d",
           particleType: unit.item.id,
-          status: true,
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "splash",
         });
+        if (unit.dead) return;
       }
     }
     if (target && battle && window.FoodAnimalsBattleItemRuntime.executeSplashReady(unit, target)) {
       const splash = Math.max(1, Math.round(unit.atk * unit.item.executeSplashDamagePct));
-      window.FoodAnimalsBattleItemRuntime.splashTargets(target, foes)
-        .forEach((foe) => applyDamage(foe, splash, unit, battle, {
+      for (const foe of window.FoodAnimalsBattleItemRuntime.splashTargets(target, foes)) {
+        if (unit.dead) return;
+        applyDamage(foe, splash, unit, battle, {
           color: unit.item.accent || "#ffe37a",
           particleType: unit.item.id,
-          status: true,
-        }));
+          secondaryHit: true,
+          noItemTriggers: true,
+          consumeHitCharges: false,
+          kind: "splash",
+        });
+      }
+      if (unit.dead) return;
       burst({ x: target.x, y: target.y }, unit.item.accent || "#ffe37a");
     }
     if (target && !target.dead && unit.item.burnDamagePct) {
-      target.burn = {
+      applyBurn(target, {
         remaining: statusDuration(unit, unit.item.burnDuration || 3),
-        tick: 1,
         damage: Math.max(1, Math.round(unit.atk * unit.item.burnDamagePct)),
         source: unit,
-      };
+      });
     }
     if (target && !target.dead && unit.item.markDamagePct) {
-      target.mark = {
+      setTimedMark(target, {
         sourceUid: unit.uid,
         remaining: statusDuration(unit, unit.item.markDuration || 4),
         damagePct: unit.item.markDamagePct,
-      };
+      });
     }
     if (target && !target.dead && unit.item.teamVulnerabilityPct) {
-      target.teamVulnerable = {
-        remaining: statusDuration(unit, unit.item.teamVulnerabilityDuration || 4),
-        pct: unit.item.teamVulnerabilityPct,
-      };
+      setTimedPctStatus(target, "teamVulnerable", unit.item.teamVulnerabilityPct, statusDuration(unit, unit.item.teamVulnerabilityDuration || 4));
     }
     if (target && !target.dead && unit.item.cooldownDelay) {
       if (applyCooldownDelay(target, unit.item.cooldownDelay, unit) > 0) {
-        target.slowed = { remaining: statusDuration(unit, 1.2) };
+        setTimedRemaining(target, "slowed", statusDuration(unit, 1.2));
       }
     }
     if (target && !target.dead && unit.item.attackSlowPct) {
-      target.attackSlow = {
-        remaining: statusDuration(unit, unit.item.attackSlowDuration || 3),
-        pct: unit.item.attackSlowPct,
-      };
+      setTimedPctStatus(target, "attackSlow", unit.item.attackSlowPct, statusDuration(unit, unit.item.attackSlowDuration || 3));
     }
     if (target && !target.dead && unit.item.antiSupportPct) {
-      target.antiSupport = {
+      setTimedAntiSupport(target, {
         remaining: statusDuration(unit, unit.item.antiSupportDuration || 4),
         reductionPct: unit.item.antiSupportPct,
-      };
+      });
     }
+  }
+
+  function applyBurn(target, options = {}) {
+    return window.FoodAnimalsStatusRuntime.applyBurn(target, options);
   }
 
   function triggerLowHpBurn(unit, battle, options = {}) {
     if (!options.force && !window.FoodAnimalsBattleItemRuntime.lowHpBurnReady(unit)) return;
-    if (options.force && (!unit?.item?.lowHpBurnDamagePct || unit.dead || unit.hp / unit.maxHp > (unit.item.lowHpBurnThreshold || 0.4))) return;
+    if (options.force && (!unit?.item?.lowHpBurnDamagePct || unit.dead || unit.hp <= 0 || unit.hp / unit.maxHp > (unit.item.lowHpBurnThreshold || 0.4))) return;
     unit.lowHpBurnUsed = true;
     if (unit.item.lowHpBurnInterval) unit.lowHpBurnTick = unit.item.lowHpBurnInterval;
-    const foes = window.FoodAnimalsBattleItemRuntime.splashTargets(unit, unit.side === "ally" ? battle.enemies : battle.allies);
+    const foes = window.FoodAnimalsBattleItemRuntime.crossSideSplashTargets(unit, unit.side === "ally" ? battle.enemies : battle.allies);
     foes.forEach((foe) => {
-      foe.burn = {
+      applyBurn(foe, {
         remaining: statusDuration(unit, unit.item.lowHpBurnDuration || 3),
-        tick: 1,
         damage: Math.max(1, Math.round(unit.atk * unit.item.lowHpBurnDamagePct)),
         source: unit,
-      };
+      });
     });
     burst({ x: unit.x, y: unit.y }, unit.item.accent || "#7aa530");
   }
@@ -8379,11 +8849,11 @@
   }
 
   function applyCooldownDelay(target, amount, source = null, options = {}) {
-    if (!target || target.dead || amount <= 0) return 0;
+    if (!target || target.dead || isDecoyUnit(target) || amount <= 0) return 0;
     if (!options.noCleanse && target.item?.firstDebuffCleanseHealPct && !target.firstDebuffCleanseUsed) {
       target.firstDebuffCleanseUsed = true;
       cleanseUnit(target);
-      healUnit(target, Math.max(1, Math.round(target.maxHp * target.item.firstDebuffCleanseHealPct)));
+      healUnit(target, Math.max(1, Math.round(target.maxHp * target.item.firstDebuffCleanseHealPct)), { source: target });
       burst({ x: target.x, y: target.y }, target.item.accent || "#2e6f2b");
       return 0;
     }
@@ -8402,15 +8872,15 @@
     return applied;
   }
 
-  function applyBattleStartTraitEffects(units, foes = []) {
+  function applyBattleStartTraitOpening(units, foes = []) {
     const breakfastStage = traitStageForUnits(units, "breakfast");
     if (breakfastStage > 0) {
       units
-        .filter((unit) => !unit.dead)
+        .filter((unit) => !unit.dead && !isDecoyUnit(unit))
         .forEach((unit) => {
           grantShield(unit, Math.max(2, Math.round(unit.maxHp * (breakfastStage >= 2 ? 0.09 : 0.055))), { noShare: true });
           if (breakfastStage >= 2 && unitHasTrait(unit, "breakfast")) {
-            unit.haste = { remaining: 2.5, pct: 0.1 };
+            setTimedPctStatus(unit, "haste", 0.1, 2.5);
           }
           burst({ x: unit.x, y: unit.y }, traitInfo("breakfast").color);
         });
@@ -8420,15 +8890,17 @@
     if (oceanStage > 0) {
       const delay = oceanStage >= 2 ? 0.3 : 0.14;
       foes
-        .filter((foe) => !foe.dead)
+        .filter((foe) => !foe.dead && !isDecoyUnit(foe))
         .forEach((foe) => {
-          if (applyCooldownDelay(foe, delay) > 0) {
-            foe.slowed = { remaining: oceanStage >= 2 ? 2 : 1.2 };
+          if (applyCooldownDelay(foe, delay, null, { noCleanse: true }) > 0) {
+            setTimedRemaining(foe, "slowed", oceanStage >= 2 ? 2 : 1.2);
           }
           burst({ x: foe.x, y: foe.y }, traitInfo("ocean").color);
         });
     }
+  }
 
+  function applyBattleStartFreshEffects(units) {
     const freshStage = traitStageForUnits(units, "fresh");
     if (freshStage > 0) {
       units
@@ -8445,24 +8917,24 @@
 
   function applyBattleStartAbilities(units, foes = []) {
     units
-      .filter((unit) => unit.ability === "taunt_guard")
+      .filter((unit) => !unit.dead && unit.ability === "taunt_guard")
       .forEach((unit) => {
         unit.taunt = { remaining: tauntDuration(unit) + 0.8 };
-        const shielded = grantShield(unit, supportAmount(unit, Math.round(tauntGuardShield(unit) * 1.15)), { noShare: true });
+        const shielded = grantShield(unit, supportAmount(unit, Math.round(tauntGuardShield(unit) * 1.15)), { noShare: true, source: unit });
         if (shielded > 0) {
           triggerCombatSupportMotion(unit, unit, state.battle);
           burst({ x: unit.x, y: unit.y }, "#d99043");
         }
       });
     units
-      .filter((unit) => unit.ability === "syrup_start")
+      .filter((unit) => !unit.dead && unit.ability === "syrup_start")
       .forEach((unit) => {
         let supportTarget = null;
         units
-          .filter((ally) => !ally.dead && isAdjacentSlot(unit, ally))
+          .filter((ally) => !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally))
           .forEach((ally) => {
-            const shielded = grantShield(ally, supportAmount(unit, syrupShield(unit)));
-            ally.haste = { remaining: 2, pct: syrupHaste(unit) };
+            const shielded = grantShield(ally, supportAmount(unit, syrupShield(unit)), { source: unit });
+            setTimedPctStatus(ally, "haste", syrupHaste(unit), 2);
             applySupportItem(unit, ally);
             if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
             if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, state.battle, "#e8b765");
@@ -8471,14 +8943,14 @@
         burst({ x: unit.x, y: unit.y }, "#e8b765");
       });
     units
-      .filter((unit) => unit.ability === "bagel_build")
+      .filter((unit) => !unit.dead && unit.ability === "bagel_build")
       .forEach((unit) => {
         let supportTarget = null;
         units
-          .filter((ally) => !ally.dead && isAdjacentSlot(unit, ally))
+          .filter((ally) => !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally))
           .forEach((ally) => {
-            const shielded = grantShield(ally, supportAmount(unit, Math.round(bagelBuildShield(unit) * 0.85)));
-            ally.haste = { remaining: 2, pct: bagelBuildHaste(unit) };
+            const shielded = grantShield(ally, supportAmount(unit, Math.round(bagelBuildShield(unit) * 0.85)), { source: unit });
+            setTimedPctStatus(ally, "haste", bagelBuildHaste(unit), 2);
             applySupportItem(unit, ally);
             if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
           });
@@ -8486,27 +8958,36 @@
         burst({ x: unit.x, y: unit.y }, "#f0d56b");
       });
     units
-      .filter((unit) => unit.ability === "row_shield")
+      .filter((unit) => !unit.dead && unit.ability === "row_shield")
       .forEach((unit) => {
         let supportTarget = null;
-        units
-          .filter((ally) => !ally.dead && ally.row === unit.row)
-          .forEach((ally) => {
-            const shielded = grantShield(ally, supportAmount(unit, Math.round(dumplingRowShield(unit) * 0.8)));
-            applySupportItem(unit, ally);
-            if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
-            if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, state.battle, "#f0dcb8");
-          });
+        const baseStartRowShield = supportAmount(unit, Math.round(dumplingRowShield(unit) * 0.8));
+        const rowAllies = units.filter((ally) => !ally.dead && !isDecoyUnit(ally) && ally.row === unit.row);
+        rowAllies.forEach((ally) => {
+          const shielded = grantShield(ally, baseStartRowShield, { source: unit });
+          applySupportItem(unit, ally);
+          if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
+          if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, state.battle, "#f0dcb8");
+        });
+        if (rowAllies.length > 0 && baseStartRowShield > 0 && unit.item?.extraAdjacentHealPct) {
+          const offRowAdj = preferNonDecoys(
+            units.filter((ally) => !ally.dead && ally.row !== unit.row && isAdjacentSlot(unit, ally)),
+          ).sort((a, b) => (a.shield || 0) - (b.shield || 0))[0];
+          if (offRowAdj) {
+            const splashShield = grantShield(offRowAdj, Math.max(1, Math.round(baseStartRowShield * unit.item.extraAdjacentHealPct)), { source: unit });
+            if (splashShield > 0) emitSupportFeedback(unit, offRowAdj, state.battle, unit.item.accent || "#7a5635");
+          }
+        }
         if (supportTarget) triggerCombatSupportMotion(unit, supportTarget, state.battle);
         burst({ x: unit.x, y: unit.y }, "#f0dcb8");
       });
     units
-      .filter((unit) => unit.ability === "formation_captain")
+      .filter((unit) => !unit.dead && unit.ability === "formation_captain")
       .forEach((unit) => {
         let supportTarget = null;
         formationAllies(unit, units).forEach((ally) => {
-          const shielded = grantShield(ally, supportAmount(unit, Math.round(formationShield(unit) * 1.2)));
-          ally.attackBoost = { remaining: formationBuffDuration(unit), pct: formationAttackBoost(unit) };
+          const shielded = grantShield(ally, supportAmount(unit, Math.round(formationShield(unit) * 1.2)), { source: unit });
+          setTimedPctStatus(ally, "attackBoost", formationAttackBoost(unit), formationBuffDuration(unit));
           applySupportItem(unit, ally);
           if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
           if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, state.battle, "#d84a3a");
@@ -8515,13 +8996,13 @@
         burst({ x: unit.x, y: unit.y }, "#6fae48");
       });
     units
-      .filter((unit) => unit.ability === "survive_scale" && unit.tier >= 2 && (unit.permanentHpBonus || 0) > 0)
+      .filter((unit) => !unit.dead && unit.ability === "survive_scale" && unit.tier >= 2 && (unit.permanentHpBonus || 0) > 0)
       .forEach((unit) => {
         let supportTarget = null;
         units
-          .filter((ally) => !ally.dead && isAdjacentSlot(unit, ally))
+          .filter((ally) => !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally))
           .forEach((ally) => {
-            const shielded = grantShield(ally, supportAmount(unit, mochiAdjacentShield(unit)));
+            const shielded = grantShield(ally, supportAmount(unit, mochiAdjacentShield(unit)), { source: unit });
             applySupportItem(unit, ally);
             if (shielded > 0 || ally.uid === unit.uid) supportTarget = ally;
             if (shielded > 0 && ally.uid !== unit.uid) emitSupportProjectile(unit, ally, state.battle, unit.accent);
@@ -8530,27 +9011,27 @@
         burst({ x: unit.x, y: unit.y }, unit.accent);
       });
     units
-      .filter((unit) => unit.ability === "pull_start")
+      .filter((unit) => !unit.dead && unit.ability === "pull_start")
       .forEach((unit) => applyKrakenPull(unit, foes));
     units
-      .filter((unit) => unit.ability === "iceberg_lock")
+      .filter((unit) => !unit.dead && unit.ability === "iceberg_lock")
       .forEach((unit) => {
         const targets = foes
-          .filter((foe) => !foe.dead && foe.col === FRONT_COL)
+          .filter((foe) => !foe.dead && !isDecoyUnit(foe) && foe.col === FRONT_COL)
           .sort((a, b) => distSq(unit, a) - distSq(unit, b))
           .slice(0, unit.tier >= 3 ? 2 : 1);
         targets.forEach((foe) => {
           if (applyCooldownDelay(foe, oysterLockDelay(unit), unit) > 0) {
-            foe.slowed = { remaining: statusDuration(unit, 1.8) };
+            setTimedRemaining(foe, "slowed", statusDuration(unit, 1.8));
           }
           burst({ x: foe.x, y: foe.y }, "#7ec7e8");
         });
-        const shielded = grantShield(unit, supportAmount(unit, oysterLockShield(unit)), { noShare: true });
+        const shielded = grantShield(unit, supportAmount(unit, oysterLockShield(unit)), { noShare: true, source: unit });
         if (shielded > 0 || targets.length) triggerCombatSupportMotion(unit, targets[0] || unit, state.battle);
         burst({ x: unit.x, y: unit.y }, "#d8f2ff");
       });
     units
-      .filter((unit) => unit.ability === "ginger_decoy")
+      .filter((unit) => !unit.dead && unit.ability === "ginger_decoy")
       .forEach((unit) => {
         const decoy = makeGingerDecoy(unit);
         units.push(decoy);
@@ -8560,18 +9041,46 @@
   }
 
   function applyKrakenPull(unit, foes) {
-    const target = foes
-      .filter((foe) => !foe.dead && foe.col === BACK_COL && !isFinalBossUnitType(foe.typeId) && !isGiraffeBossUnitType(foe.typeId))
-      .sort((a, b) => (a.col - b.col) || distSq(unit, b) - distSq(unit, a))[0];
-    if (!target) return;
-    const nextCol = Math.min(FRONT_COL, (target.col ?? BACK_COL) + 1);
-    const newSlot = (target.row ?? 0) * BOARD_COLS + nextCol;
-    if (battleSlotOccupied(foes, target.side, newSlot, target.uid)) return;
-    positionBattleUnit(target, target.side, newSlot);
-    if (applyCooldownDelay(target, krakenPullDelay(unit), unit) > 0) {
-      target.slowed = { remaining: statusDuration(unit, 1.6) };
+    const candidates = foes
+      .filter((foe) => !foe.dead && !isDecoyUnit(foe) && foe.col === BACK_COL && !isFinalBossUnitType(foe.typeId) && !isGiraffeBossUnitType(foe.typeId))
+      .sort((a, b) => (a.col - b.col) || distSq(unit, b) - distSq(unit, a));
+    let target = null;
+    let newSlot = -1;
+    for (const candidate of candidates) {
+      const nextCol = Math.min(FRONT_COL, (candidate.col ?? BACK_COL) + 1);
+      const slot = (candidate.row ?? 0) * BOARD_COLS + nextCol;
+      if (!battleSlotOccupied(foes, candidate.side, slot, candidate.uid)) {
+        target = candidate;
+        newSlot = slot;
+        break;
+      }
     }
-    if (state.battle) applyDamage(target, krakenPullDamage(unit), unit, state.battle, { color: unit.accent, particleType: unit.typeId, status: true });
+    if (!target || newSlot < 0) return;
+    positionBattleUnit(target, target.side, newSlot);
+    foes
+      .filter((foe) => !foe.dead && (foe.decoySourceUid === target.uid || foe.itemDecoySourceUid === target.uid))
+      .forEach((decoy) => {
+        decoy.slot = target.slot;
+        decoy.col = target.col;
+        decoy.row = target.row;
+        const offsetX = decoy.ability === "ginger_decoy_summon" ? 30 : 28;
+        const offsetY = decoy.ability === "ginger_decoy_summon" ? 26 : 28;
+        decoy.x = target.x + (target.side === "ally" ? offsetX : -offsetX);
+        decoy.y = target.y + offsetY;
+      });
+    if (state.battle) {
+      applyDamage(target, krakenPullDamage(unit), unit, state.battle, {
+        color: unit.accent,
+        particleType: unit.typeId,
+        secondaryHit: true,
+        noItemTriggers: true,
+        consumeHitCharges: false,
+        kind: "damage",
+      });
+    }
+    if (!target.dead && applyCooldownDelay(target, krakenPullDelay(unit), unit) > 0) {
+      setTimedRemaining(target, "slowed", statusDuration(unit, 1.6));
+    }
     burst({ x: target.x, y: target.y }, unit.accent);
   }
 
@@ -8602,9 +9111,10 @@
       slot: source.slot,
       col: source.col,
       row: source.row,
-      x: source.x + (source.side === "ally" ? -30 : 30),
+      x: source.x + (source.side === "ally" ? 30 : -30),
       y: source.y + 26,
       dead: false,
+      isDecoy: true,
       ignoreTraits: true,
       decoySourceUid: source.uid,
       crumbleDamage: gingerCrumbleDamage(source),
@@ -8620,28 +9130,22 @@
   }
 
   function applySupportItem(source, ally) {
-    if (!source?.item || !ally || ally.dead) return;
+    if (!source?.item || !ally || ally.dead || isDecoyUnit(ally)) return;
     if (source.item.supportHastePct) {
-      ally.haste = {
-        remaining: source.item.supportHasteDuration || 3,
-        pct: source.item.supportHastePct + (source.ability === "heal" ? 0.06 : 0),
-      };
+      setTimedPctStatus(ally, "haste", source.item.supportHastePct + (source.ability === "heal" ? 0.06 : 0), source.item.supportHasteDuration || 3);
       burst({ x: ally.x, y: ally.y }, source.item.accent || "#b56b12");
     }
     if (source.item.supportAttackBuffPct) {
-      ally.attackBoost = {
-        remaining: source.item.supportAttackBuffDuration || 3,
-        pct: source.item.supportAttackBuffPct,
-      };
+      setTimedPctStatus(ally, "attackBoost", source.item.supportAttackBuffPct, source.item.supportAttackBuffDuration || 3);
       burst({ x: ally.x, y: ally.y }, source.item.accent || "#d7a64e");
     }
     if (source.item.supportRowEchoPct && state.battle) {
-      const allies = (source.side === "enemy" ? state.battle.enemies : state.battle.allies).filter((unit) => !unit.dead);
+      const allies = (source.side === "enemy" ? state.battle.enemies : state.battle.allies).filter((unit) => !unit.dead && !isDecoyUnit(unit));
       const echoShield = Math.max(1, Math.round(source.abilityPower * source.item.supportRowEchoPct));
       allies
         .filter((rowAlly) => rowAlly.uid !== ally.uid && rowAlly.row === ally.row)
         .forEach((rowAlly) => {
-          const shielded = grantShield(rowAlly, echoShield, { noShare: true });
+          const shielded = grantShield(rowAlly, echoShield, { noShare: true, source });
           if (shielded > 0) emitSupportFeedback(source, rowAlly, state.battle, source.item.accent || "#f2c94c");
         });
     }
@@ -8649,11 +9153,11 @@
 
   function applyExtraAdjacentHeal(source, primary, healed, allies) {
     if (!source?.item?.extraAdjacentHealPct || healed <= 0) return;
-    const target = allies
-      .filter((ally) => ally.uid !== primary.uid && !ally.dead && ally.hp < ally.maxHp && isAdjacentSlot(primary, ally))
+    const damagedAdjacent = allies.filter((ally) => ally.uid !== primary.uid && !ally.dead && !isDecoyUnit(ally) && ally.hp < ally.maxHp && isAdjacentSlot(primary, ally));
+    const target = damagedAdjacent
       .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
     if (!target) return;
-    const applied = healUnit(target, Math.max(1, Math.round(healed * source.item.extraAdjacentHealPct)));
+    const applied = healUnit(target, Math.max(1, Math.round(healed * source.item.extraAdjacentHealPct)), { source });
     applySupportItem(source, target);
     if (applied > 0) emitSupportFeedback(source, target, state.battle, source.item.accent || "#7a5635");
   }
@@ -8666,16 +9170,24 @@
     return Boolean(unit?.burn || unit?.mark || unit?.teamVulnerable || unit?.antiSupport || unit?.slowed || unit?.attackSlow);
   }
 
+  function hasCleanseableNegativeStatus(unit) {
+    return Boolean(unit?.burn || unit?.mark || unit?.teamVulnerable || unit?.antiSupport || unit?.attackSlow);
+  }
+
   function statusCount(unit) {
     return [unit?.burn, unit?.mark, unit?.teamVulnerable, unit?.antiSupport, unit?.slowed, unit?.attackSlow].filter(Boolean).length;
   }
 
+  function cleanseableStatusCount(unit) {
+    return [unit?.burn, unit?.mark, unit?.teamVulnerable, unit?.antiSupport, unit?.attackSlow].filter(Boolean).length;
+  }
+
   function mostStatusedAlly(units) {
-    const candidates = units.filter((unit) => !unit.dead && hasNegativeStatus(unit));
+    const candidates = units.filter((unit) => !unit.dead && !isDecoyUnit(unit) && hasCleanseableNegativeStatus(unit));
     if (!candidates.length) return null;
     return candidates.reduce((best, next) => {
-      const score = statusCount(next);
-      const bestScore = statusCount(best);
+      const score = cleanseableStatusCount(next);
+      const bestScore = cleanseableStatusCount(best);
       if (score !== bestScore) return score > bestScore ? next : best;
       return next.hp / next.maxHp < best.hp / best.maxHp ? next : best;
     }, candidates[0]);
@@ -8711,7 +9223,7 @@
   }
 
   function triggerCombatAttackMotion(source, target, battle, options = {}) {
-    if (!source || !target || !battle || source.dead || options.status) return;
+    if (!source || !target || !battle || source.dead || options.status || options.secondaryHit) return;
     if (source.uid === target.uid || (source.side && target.side && source.side === target.side)) return;
     source.attackMotion = {
       start: battle.elapsed || 0,
@@ -8797,6 +9309,7 @@
       sourceUid: source?.uid,
       hpDamage: Math.max(0, options.hpDamage || 0),
       shieldDamage: Math.max(0, options.shieldDamage || 0),
+      shieldGain: Math.max(0, options.shieldGain || 0),
       hpAfter: Math.max(0, options.hpAfter ?? target.hp ?? 0),
       shieldAfter: Math.max(0, options.shieldAfter ?? target.shield ?? 0),
       defeated: Boolean(options.defeated),
@@ -8817,8 +9330,23 @@
       return;
     }
 
-    target.visualHp = impact.hpAfter;
-    target.visualShield = impact.shieldAfter;
+    const remainingImpacts = Math.max(0, (target.pendingVisualImpactCount || 1) - 1);
+    if (target.dead && !impact.defeated && !target.visualDefeatPending) {
+      target.pendingVisualImpactCount = remainingImpacts;
+      if (target.pendingVisualImpactCount === 0) {
+        delete target.pendingVisualImpactCount;
+        delete target.visualHp;
+        delete target.visualShield;
+      }
+      return;
+    }
+    if (remainingImpacts > 0) {
+      target.visualHp = Math.max(target.hp, (target.visualHp ?? impact.hpAfter) - impact.hpDamage);
+      target.visualShield = Math.max(target.shield, (target.visualShield ?? impact.shieldAfter) - impact.shieldDamage + (impact.shieldGain || 0));
+    } else {
+      target.visualHp = target.hp;
+      target.visualShield = target.shield;
+    }
     if (impact.sfx === "ko") {
       playCombatSfx("ko", { volume: 0.9 });
     } else if (impact.sfx === "hit") {
@@ -8837,7 +9365,7 @@
       });
     }
 
-    target.pendingVisualImpactCount = Math.max(0, (target.pendingVisualImpactCount || 1) - 1);
+    target.pendingVisualImpactCount = remainingImpacts;
     if (target.pendingVisualImpactCount === 0) {
       delete target.pendingVisualImpactCount;
       delete target.visualHp;
@@ -8846,28 +9374,34 @@
     }
   }
 
+  function consumeFirstHitRedirect(source, target, battle, options = {}) {
+    if (!target || target.dead || options.status || options.secondaryHit || options.noItemTriggers) return false;
+    if (!target.item?.firstHitRedirect || target.firstHitRedirectUsed) return false;
+    target.firstHitRedirectUsed = true;
+    triggerCombatAttackMotion(source, target, battle, options);
+    const redirectProjectile = makeAttackProjectile(source, target, {
+      color: target.item.accent || "#6f9231",
+      particleType: target.item.id,
+    });
+    redirectProjectile.impact = {
+      targetUid: target.uid,
+      sourceUid: source?.uid,
+      redirect: true,
+      color: target.item.accent || "#6f9231",
+    };
+    battle.attacks.push(redirectProjectile);
+    return true;
+  }
+
   function applyDamage(target, amount, source, battle, options = {}) {
     if (!target || target.dead) return 0;
     const deferProjectileImpact = !options.status && !options.noProjectile;
+    const consumeHitCharges = options.consumeHitCharges !== false && !options.secondaryHit;
     const presentation = window.FoodAnimalsBattleCanvas.unitPresentationState(target);
     const hpBefore = presentation.hp;
-    const shieldBefore = presentation.shield;
+    const shieldBefore = options.shieldBeforeOverride ?? presentation.shield;
+    if (consumeFirstHitRedirect(source, target, battle, options)) return 0;
     triggerCombatAttackMotion(source, target, battle, options);
-    if (!options.status && !options.noItemTriggers && target.item?.firstHitRedirect && !target.firstHitRedirectUsed) {
-      target.firstHitRedirectUsed = true;
-      const redirectProjectile = makeAttackProjectile(source, target, {
-        color: target.item.accent || "#6f9231",
-        particleType: target.item.id,
-      });
-      redirectProjectile.impact = {
-        targetUid: target.uid,
-        sourceUid: source?.uid,
-        redirect: true,
-        color: target.item.accent || "#6f9231",
-      };
-      battle.attacks.push(redirectProjectile);
-      return 0;
-    }
     let adjustedAmount = amount;
     if (!options.status && target.mark?.sourceUid === source?.uid) {
       adjustedAmount *= 1 + (target.mark.damagePct || 0);
@@ -8886,9 +9420,18 @@
       adjustedAmount *= 1 + (spicyStage >= 2 ? 0.16 : 0.08);
     }
     const snackStage = !options.status ? activeTraitStage(source, "snack") : 0;
-    if (snackStage > 0 && (source.snackTraitHits || 0) < 3) {
-      adjustedAmount *= 1 + (snackStage >= 2 ? 0.22 : 0.12);
-      source.snackTraitHits = (source.snackTraitHits || 0) + 1;
+    if (snackStage > 0) {
+      const hits = source.snackTraitHits || 0;
+      const snackBuffed = options.secondaryHit && source.lastHitSnackBuffed != null
+        ? source.lastHitSnackBuffed
+        : hits < 3;
+      if (consumeHitCharges) {
+        source.lastHitSnackBuffed = hits < 3;
+        if (hits < 3) source.snackTraitHits = hits + 1;
+      }
+      if (snackBuffed) {
+        adjustedAmount *= 1 + (snackStage >= 2 ? 0.22 : 0.12);
+      }
     }
     if (!options.status && source?.item?.firstAttacksBonusPct && (source.itemAttackCount || 0) < (source.item.firstAttacksCount || 3)) {
       adjustedAmount *= 1 + source.item.firstAttacksBonusPct;
@@ -8899,11 +9442,14 @@
     if (!options.status && source?.item?.shieldedAttackBonusPct && source.shield > 0) {
       adjustedAmount *= 1 + source.item.shieldedAttackBonusPct;
     }
-    if (!options.status && source?.item?.shieldedTargetDamagePct && target.shield > 0) {
+    if (!options.status && source?.item?.shieldedTargetDamagePct && (target.shield > 0 || options.hadShield)) {
       adjustedAmount *= 1 + source.item.shieldedTargetDamagePct;
     }
     if (!options.status && source?.item?.executeSplashBonusPct && target.hp / target.maxHp <= (source.item.executeSplashThreshold || 0.45)) {
       adjustedAmount *= 1 + source.item.executeSplashBonusPct;
+    }
+    if (!options.status && source?.item?.backRowDamageBonusPct && target.col === BACK_COL) {
+      adjustedAmount *= 1 + source.item.backRowDamageBonusPct;
     }
     if (!options.status && target.item?.frontRowDamageReductionPct && target.col === FRONT_COL) {
       adjustedAmount *= 1 - target.item.frontRowDamageReductionPct;
@@ -8914,7 +9460,7 @@
     if (!options.status && target.item?.damageTakenPct) {
       adjustedAmount *= 1 + target.item.damageTakenPct;
     }
-    adjustedAmount *= arenaDamageMultiplier(source, target, options);
+    adjustedAmount *= arenaDamageMultiplier(source, target, { ...options, consumeHits: consumeHitCharges });
     let damage = Math.max(1, Math.round(adjustedAmount));
     let absorbed = 0;
     if (target.shield > 0) {
@@ -8923,6 +9469,11 @@
       damage -= absorbed;
     }
     if (damage > 0) target.hp = Math.max(0, target.hp - damage);
+    if (damage > 0 && target.ability === "ginger_decoy_summon" && !target.dead && target.hp > 0) {
+      const crumble = Math.min(target.hp, gingerDecoyCrumbleOnHit(target));
+      target.hp = Math.max(0, target.hp - crumble);
+      damage += crumble;
+    }
     recordCombatDamage(battle, source, target, damage, absorbed, {
       ...options,
       silentSfx: options.silentSfx || deferProjectileImpact,
@@ -8930,6 +9481,7 @@
     if (
       absorbed > 0 &&
       !options.status &&
+      !options.secondaryHit &&
       !options.noItemTriggers &&
       target.hp > 0 &&
       target.item?.shieldCrackleDamagePct &&
@@ -8947,6 +9499,7 @@
     if (
       (damage > 0 || absorbed > 0) &&
       !options.status &&
+      !options.secondaryHit &&
       !options.noItemTriggers &&
       target.ability === "thorns" &&
       source?.uid &&
@@ -8960,6 +9513,7 @@
       });
       burst({ x: target.x, y: target.y }, target.accent || "#6f4b2f");
     }
+    let deferredShieldGain = 0;
     if (
       target.hp <= 0 &&
       !target.dead &&
@@ -8969,36 +9523,43 @@
     ) {
       target.deathSaveUsed = true;
       target.hp = 1;
-      grantShield(target, Math.max(1, Math.round(target.maxHp * target.item.deathSaveShieldPct)), { noShare: true });
+      deferredShieldGain += grantShield(target, Math.max(1, Math.round(target.maxHp * target.item.deathSaveShieldPct)), {
+        noShare: true,
+        source: target,
+        minCapPct: target.item.deathSaveShieldPct,
+        deferVisual: deferProjectileImpact,
+      });
       burst({ x: target.x, y: target.y }, target.item.accent || "#d6b88a");
     }
     if (
       damage > 0 &&
       !options.status &&
-      source?.item?.lowHpLifestealPct &&
+      source &&
+      !source.dead &&
+      source.hp > 0 &&
+      source.item?.lowHpLifestealPct &&
       source.hp / source.maxHp <= (source.item.lowHpThreshold || 0.5)
     ) {
-      const healed = healUnit(source, Math.max(1, Math.round(damage * source.item.lowHpLifestealPct)));
+      const healed = healUnit(source, Math.max(1, Math.round(damage * source.item.lowHpLifestealPct)), { source });
       if (healed > 0) burst({ x: source.x, y: source.y }, source.item.accent || "#4f8d2b");
     }
-    if (damage > 0 && target.item?.onHitShieldPct && !target.dead) {
+    if (damage > 0 && target.item?.onHitShieldPct && !target.dead && target.hp > 0) {
       const shield = Math.max(1, Math.round(target.maxHp * target.item.onHitShieldPct + target.abilityPower * 0.14));
-      grantShield(target, shield);
+      deferredShieldGain += grantShield(target, shield, {
+        source: target,
+        deferVisual: deferProjectileImpact,
+      });
       burst({ x: target.x, y: target.y }, target.item.accent || "#8f3f20");
     }
-    if (damage > 0 && !options.status) {
-      if (spicyStage >= 2 && source && !target.dead) {
-        target.burn = {
+    if (damage > 0 && !options.status && !target.dead && target.hp > 0) {
+      if (spicyStage >= 2 && !options.secondaryHit && !options.noItemTriggers && source) {
+        applyBurn(target, {
           remaining: statusDuration(source, 2.4),
-          tick: 1,
           damage: Math.max(1, Math.round(source.atk * 0.16)),
           source,
-        };
+        });
       }
       triggerLowHpBurn(target, battle);
-    }
-    if (damage > 0 && target.ability === "ginger_decoy_summon" && !target.dead) {
-      target.hp = Math.max(0, target.hp - gingerDecoyCrumbleOnHit(target));
     }
     let attackProjectile = null;
     if (!options.noProjectile) {
@@ -9015,7 +9576,7 @@
       target.shield = 0;
       recordCombatKo(battle, source, target, { silentSfx: deferProjectileImpact });
       if ((target.ability === "ginger_decoy_summon" || target.itemDecoySourceUid) && target.crumbleDamage && battle) {
-        const foes = (target.side === "ally" ? battle.enemies : battle.allies).filter((foe) => !foe.dead && isAdjacentSlot(target, foe));
+        const foes = window.FoodAnimalsBattleItemRuntime.crossSideSplashTargets(target, target.side === "ally" ? battle.enemies : battle.allies);
         foes.forEach((foe) => applyDamage(foe, target.crumbleDamage, target, battle, {
           color: target.accent,
           particleType: target.ability === "ginger_decoy_summon" ? "gingerbread_golem" : target.typeId,
@@ -9024,7 +9585,8 @@
         }));
       }
     }
-    const hasImpact = damage > 0 || absorbed > 0;
+    const totalShieldDamage = absorbed + (options.extraShieldDamage || 0);
+    const hasImpact = damage > 0 || totalShieldDamage > 0;
     if (deferProjectileImpact && attackProjectile && hasImpact) {
       queueAttackImpact(attackProjectile, target, source, {
         hpBefore,
@@ -9032,14 +9594,28 @@
         hpAfter: target.hp,
         shieldAfter: target.shield,
         hpDamage: damage,
-        shieldDamage: absorbed,
+        shieldDamage: totalShieldDamage,
+        shieldGain: deferredShieldGain,
         defeated: willDefeat,
         color: options.color || source.accent,
         particleType: attackParticleType,
         silentSfx: options.silentSfx,
       });
     } else {
-      triggerCombatHitMotion(target, source, battle, damage, absorbed);
+      if (willDefeat) {
+        target.visualDefeatPending = false;
+        delete target.pendingVisualImpactCount;
+        delete target.visualHp;
+        delete target.visualShield;
+      } else if (target.pendingVisualImpactCount > 0) {
+        if (damage > 0 && Number.isFinite(target.visualHp)) {
+          target.visualHp = Math.max(target.hp, target.visualHp - damage);
+        }
+        if (totalShieldDamage > 0 && Number.isFinite(target.visualShield)) {
+          target.visualShield = Math.max(target.shield, target.visualShield - totalShieldDamage);
+        }
+      }
+      triggerCombatHitMotion(target, source, battle, damage, totalShieldDamage);
       if (!options.status && hasImpact && !willDefeat) {
         foodExplosion({ x: target.x, y: target.y }, options.color || source.accent, attackParticleType, {
           count: 10,
@@ -9072,24 +9648,32 @@
   }
 
   function healUnit(unit, amount, options = {}) {
+    if (!unit || unit.dead || unit.hp <= 0) return 0;
     const reduction = unit.antiSupport?.reductionPct || 0;
     const before = unit.hp;
     const adjusted = Math.max(1, Math.round(amount * (1 - reduction)));
     unit.hp = Math.min(unit.maxHp, unit.hp + adjusted);
     const applied = unit.hp - before;
+    if (applied > 0 && unit.pendingVisualImpactCount > 0 && Number.isFinite(unit.visualHp)) {
+      unit.visualHp = Math.min(unit.maxHp, unit.visualHp + applied);
+    }
     if (applied > 0) recordCombatSupport(unit, applied, "heal", options.source || null);
     const overheal = Math.max(0, before + adjusted - unit.maxHp);
     if (overheal > 0 && unit.item?.overhealShieldPct) {
-      const shielded = grantShield(unit, Math.max(1, Math.round(overheal * unit.item.overhealShieldPct)), { noShare: true });
+      const shielded = grantShield(unit, Math.max(1, Math.round(overheal * unit.item.overhealShieldPct)), {
+        noShare: true,
+        source: unit,
+        ignoreAntiSupport: true,
+      });
       if (shielded > 0 && state.battle) emitSupportFeedback(unit, unit, state.battle, unit.item.accent || "#63b7d6");
     }
     if (overheal > 0 && unit.item?.teamOverhealShieldPct && state.battle) {
       const allies = unit.side === "enemy" ? state.battle.enemies : state.battle.allies;
       const shield = Math.max(1, Math.round(overheal * unit.item.teamOverhealShieldPct));
       allies
-        .filter((ally) => ally.uid !== unit.uid && !ally.dead && isAdjacentSlot(unit, ally))
+        .filter((ally) => ally.uid !== unit.uid && !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally))
         .forEach((ally) => {
-          const shielded = grantShield(ally, shield, { noShare: true });
+          const shielded = grantShield(ally, shield, { noShare: true, source: unit });
           if (shielded > 0) emitSupportFeedback(unit, ally, state.battle, unit.item.accent || "#63b7d6");
         });
     }
@@ -9098,11 +9682,16 @@
   }
 
   function grantShield(unit, amount, options = {}) {
-    const cap = Math.round(unit.maxHp * (0.5 + (unit.item?.shieldCapBonusPct || 0)));
-    const reduction = unit.antiSupport?.reductionPct || 0;
+    if (!unit || unit.dead || unit.hp <= 0) return 0;
+    const capPct = Math.max(0.5 + (unit.item?.shieldCapBonusPct || 0), options.minCapPct || 0);
+    const cap = Math.round(unit.maxHp * capPct);
+    const reduction = options.ignoreAntiSupport ? 0 : (unit.antiSupport?.reductionPct || 0);
     const before = unit.shield || 0;
     unit.shield = Math.min(cap, before + Math.max(1, Math.round(amount * (1 - reduction))));
     const applied = unit.shield - before;
+    if (applied > 0 && !options.deferVisual && unit.pendingVisualImpactCount > 0 && Number.isFinite(unit.visualShield)) {
+      unit.visualShield = Math.min(cap, unit.visualShield + applied);
+    }
     if (applied > 0) recordCombatSupport(unit, applied, "shield", options.source || null);
     if (applied > 0 && !options.noShare) shareReceivedSupport(unit, applied, "shield");
     return applied;
@@ -9113,7 +9702,7 @@
     const allies = unit.side === "enemy" ? state.battle.enemies : state.battle.allies;
     const share = Math.max(1, Math.round(amount * unit.item.receivedSupportSharePct));
     allies
-      .filter((ally) => ally.uid !== unit.uid && !ally.dead && isAdjacentSlot(unit, ally))
+      .filter((ally) => ally.uid !== unit.uid && !ally.dead && !isDecoyUnit(ally) && isAdjacentSlot(unit, ally))
       .forEach((ally) => {
         const applied = kind === "heal"
           ? healUnit(ally, share, { noShare: true, source: unit })
@@ -9162,7 +9751,7 @@
 
   function formationAllies(unit, allies) {
     return allies
-      .filter((ally) => !ally.dead && (ally.uid === unit.uid || ally.row === unit.row || ally.col === unit.col))
+      .filter((ally) => !ally.dead && !isDecoyUnit(ally) && (ally.uid === unit.uid || ally.row === unit.row || ally.col === unit.col))
       .slice(0, unit.tier >= 3 ? 5 : 4);
   }
 
@@ -9343,7 +9932,7 @@
   }
 
   function fortuneShopChance(unit) {
-    return Number(Math.min(0.3, 0.1 + unit.tier * 0.04).toFixed(2));
+    return Number(Math.min(0.36, (0.1 + unit.tier * 0.04) * (1 + favoriteToppingBonusPct(unit))).toFixed(2));
   }
 
   function mochiHpGain(unit) {
@@ -9653,10 +10242,21 @@
     playGameSfx("ui-confirm", { volume: 0.5, rate: Math.min(1.5, currentBattleSpeed()) });
   }
 
+  const MAX_BATTLE_SIM_STEP = 1 / 60;
+
+  function hasBattleBlockingTransition() {
+    return Boolean(
+      state.shopReturnStaticTransition ||
+      state.rebootTransition ||
+      state.menuRebootTransition ||
+      state.finalVictoryTransition,
+    );
+  }
+
   function update(dt) {
     if (renderRecovery.paused) return;
     syncGameMusic();
-    if (!state.menuRebootTransition) updateRunAutosave(dt);
+    if (!hasMenuNavigationTransition()) updateRunAutosave(dt);
     state.idleTime += dt;
     updatePhaseTransition(dt);
     updateModalTransitions(dt);
@@ -9676,13 +10276,23 @@
     if (state.level10RevealCutscene) return;
     if (state.optionsMenu.open) return;
     if (state.phase === "victoryCutscene" && state.victoryCutscene) {
-      state.victoryCutscene.elapsed += dt;
+      const currentElapsed = Number.isFinite(state.victoryCutscene.elapsed) ? state.victoryCutscene.elapsed : 0;
+      state.victoryCutscene.elapsed = currentElapsed + Math.max(0, Number(dt) || 0);
     }
     if (state.realityBreakTimer > 0) state.realityBreakTimer = Math.max(0, state.realityBreakTimer - dt);
+    const battleBlocked = hasBattleBlockingTransition();
     const step = state.phase === "battle" ? dt * currentBattleSpeed() : dt;
-    if (state.phase === "battle" && !phaseTransitionBlocksBattle()) updateBattle(step);
-    if (state.particles.length) {
-      window.FoodAnimalsParticleRuntime.update(state.particles, step, { maxParticles: PARTICLE_LIMIT });
+    if (state.phase === "battle" && !phaseTransitionBlocksBattle() && !battleBlocked) {
+      const subSteps = Math.max(1, Math.ceil(step / MAX_BATTLE_SIM_STEP - 1e-9));
+      const subDt = step / subSteps;
+      for (let index = 0; index < subSteps; index += 1) {
+        if (state.phase !== "battle" || !state.battle || state.battle.result) break;
+        updateBattle(subDt);
+      }
+    }
+    if (state.particles.length && !(state.phase === "battle" && battleBlocked)) {
+      const particleStep = state.phase === "battle" && !state.battle?.outcomePresentation ? step : dt;
+      window.FoodAnimalsParticleRuntime.update(state.particles, particleStep, { maxParticles: PARTICLE_LIMIT });
     }
   }
 
@@ -9785,14 +10395,16 @@
     }
     if (transition.resetDone && transition.elapsed >= transition.duration) {
       if (window.FoodAnimalsResultRuntime.rebootTransitionNavigatesToMenu(transition)) {
-        clearActiveRunRoute();
-        markMenuRebootStaticReveal();
-        state.rebootTransition = {
-          ...transition,
-          elapsed: transition.duration,
-          navigated: true,
-        };
-        navigateToMainMenu();
+        if (!transition.navigated) {
+          clearActiveRunRoute();
+          markMenuRebootStaticReveal();
+          state.rebootTransition = {
+            ...transition,
+            elapsed: transition.duration,
+            navigated: true,
+          };
+          navigateToMainMenu();
+        }
         return;
       }
       state.rebootTransition = null;
@@ -9832,6 +10444,10 @@
   function updateShopReturnStaticTransition(dt) {
     const transition = state.shopReturnStaticTransition;
     if (!transition) return;
+    if (transition.navigated) {
+      transition.elapsed = Math.min(transition.duration, transition.switchAt || transition.duration * 0.5);
+      return;
+    }
     transition.elapsed = Math.min(transition.duration, (transition.elapsed || 0) + dt);
     if (!transition.screenChanged && transition.elapsed >= (transition.switchAt || transition.duration * 0.5)) {
       completeShopReturnStaticScreenChange(transition);
@@ -9850,7 +10466,9 @@
       markMenuReturnReveal();
       state.shopReturnStaticTransition = {
         ...transition,
+        elapsed: transition.switchAt || transition.duration * 0.5,
         screenChanged: true,
+        navigated: true,
         rewardParticles: [],
       };
       navigateToMainMenu();
@@ -9910,7 +10528,7 @@
   function draw() {
     syncMobileStoryOverlay();
     state.tooltipTargets = [];
-    if (!mobileStoryUi.root.hidden) return;
+    if (!mobileStoryUi.root.hidden && storyTransitionAlpha(state.activeStory) >= 0.999 && !state.finalTabsStoryTransition && !hasBattleBlockingTransition()) return;
     ctx.clearRect(0, 0, W, H);
     if (state.phase === "victoryCutscene") {
       drawVictoryCutscene();
@@ -9934,7 +10552,8 @@
       drawRealityRevealDistortionOverlay();
       drawMergeOpportunityOverlay();
       drawItemCarrierPreviewOverlay();
-      if (state.phase === "prep" && !state.codexOpen) drawCodexMenuButton();
+      if (state.phase === "prep" && !state.codexOpen && !state.mergeCutscene) drawCodexMenuButton();
+      if (state.activeStory) state.tooltipTargets = [];
       drawStoryConversationOverlay();
       drawLevel10RevealCutsceneOverlay();
       if (state.level10RevealCutscene) state.tooltipTargets = [];
@@ -9945,7 +10564,21 @@
     drawFinalVictoryTransitionOverlay();
     drawShopReturnStaticTransitionOverlay();
     drawFinalTabsStoryTransitionOverlay();
+    if (state.optionsMenu?.open) state.tooltipTargets = [];
     drawOptionsMenuOverlay();
+    if (
+      state.mergeCutscene ||
+      state.phaseTransition ||
+      state.activeStory ||
+      state.level10RevealCutscene ||
+      state.rebootTransition ||
+      state.menuRebootTransition ||
+      state.finalVictoryTransition ||
+      state.shopReturnStaticTransition ||
+      state.finalTabsStoryTransition
+    ) {
+      state.tooltipTargets = [];
+    }
     drawTooltip();
   }
 
@@ -10310,6 +10943,23 @@
     ctx.restore();
   }
 
+  function drawCanvasHorizontalTear(y, h, offset) {
+    const sy = Math.max(0, Math.min(canvas.height - 1, Math.round(y * backingScale)));
+    const sh = Math.max(1, Math.min(canvas.height - sy, Math.round(h * backingScale)));
+    const dy = sy / backingScale;
+    const dh = sh / backingScale;
+    const prevSmoothing = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, 0, sy, canvas.width, sh, offset, dy, W, dh);
+    ctx.imageSmoothingEnabled = prevSmoothing;
+    return {
+      dy,
+      dh,
+      tintX: offset >= 0 ? offset : 0,
+      tintW: Math.max(0, W - Math.abs(offset)),
+    };
+  }
+
   function drawVictoryCutscene() {
     const cutscene = state.victoryCutscene || { elapsed: 0, backgroundSrc: FINAL_VICTORY_CUTSCENE_SRC, idealBackgroundSrc: FINAL_VICTORY_IDEAL_SRC };
     const elapsed = cutscene.elapsed || 0;
@@ -10371,9 +11021,11 @@
         const tint = glitchNoise(frame * 113 + i * 47) > 0.5
           ? `rgba(255, 58, 82, ${0.16 * violentPulse})`
           : `rgba(76, 255, 116, ${0.18 * violentPulse})`;
-        ctx.drawImage(canvas, 0, y, W, h, offset, y, W, h);
-        ctx.fillStyle = tint;
-        ctx.fillRect(Math.max(0, offset), y, W, h);
+        const tear = drawCanvasHorizontalTear(y, h, offset);
+        if (tear.tintW > 0) {
+          ctx.fillStyle = tint;
+          ctx.fillRect(tear.tintX, tear.dy, tear.tintW, tear.dh);
+        }
       }
 
       ctx.globalCompositeOperation = "lighter";
@@ -10462,17 +11114,67 @@
   }
 
   function getBackgroundImage(src = currentArena()?.backgroundSrc || BACKGROUND_SRC) {
-    return window.FoodAnimalsRuntimeAssets.getCachedImage(backgroundImageCache, src, {
+    const failure = backgroundImageFailures.get(src);
+    const cached = backgroundImageCache.get(src);
+    let initiatingRetry = false;
+    if (!cached && failure) {
+      if (failure.count >= 2) return null;
+      if (failure.retryAt === Infinity) {
+        const pending = failure.pendingImage;
+        if (pending && !pending.complete) return pending;
+        if (pending && pending.naturalWidth > 0) {
+          backgroundImageFailures.delete(src);
+        } else if (pending) {
+          backgroundImageFailures.set(src, { count: failure.count + 1, retryAt: Date.now() + 15000, pendingImage: null });
+          return null;
+        } else {
+          initiatingRetry = true;
+          failure.retryAt = Infinity;
+        }
+      } else if (Date.now() < failure.retryAt) {
+        return null;
+      } else {
+        initiatingRetry = true;
+        failure.retryAt = Infinity;
+      }
+    } else if (
+      failure &&
+      failure.count < 2 &&
+      Date.now() >= failure.retryAt &&
+      cached &&
+      window.FoodAnimalsRuntimeAssets.failed(cached)
+    ) {
+      initiatingRetry = true;
+      failure.retryAt = Infinity;
+      backgroundImageCache.delete(src);
+    }
+    const image = window.FoodAnimalsRuntimeAssets.getCachedImage(backgroundImageCache, src, {
       maxEntries: IMAGE_CACHE_LIMITS.background,
-      onLoad: requestDraw,
-      onError: () => {
-        if (src !== BACKGROUND_SRC && src !== REALITY_BACKGROUND_SRC) backgroundImageCache.delete(src);
+      onLoad: (loadedImage) => {
+        const currentFailure = backgroundImageFailures.get(src);
+        const isCurrent = backgroundImageCache.get(src) === loadedImage;
+        const isTrackedRetry = currentFailure?.pendingImage === loadedImage;
+        if (!isCurrent && !isTrackedRetry) return;
+        backgroundImageFailures.delete(src);
+        requestDraw();
+      },
+      onError: (failedImage) => {
+        const currentFailure = backgroundImageFailures.get(src);
+        const isCurrent = backgroundImageCache.get(src) === failedImage;
+        const isTrackedRetry = currentFailure?.pendingImage === failedImage;
+        if (!isCurrent && !isTrackedRetry) return;
+        const previous = currentFailure?.count || 0;
+        backgroundImageFailures.set(src, { count: previous + 1, retryAt: Date.now() + 15000, pendingImage: null });
       },
     });
+    if (initiatingRetry && failure && backgroundImageFailures.get(src) === failure) {
+      failure.pendingImage = image;
+    }
+    return image;
   }
 
   function drawTopBar() {
-    drawStatusBoard("course", 9, 4, 126, 52, statusLabel("Course"), "Course", `${state.round}`, `Course ${state.round}`);
+    drawStatusBoard("course", 9, 4, 126, 52, statusLabel("Course"), "Course", `${state.round}`, `${statusLabel("Course")} ${state.round}`);
     drawStatusBoard("coins", 149, 4, 104, 52, statusLabel("Coins"), "Coins", `${state.gold}`, `${state.gold} ${currencyTerm({ lower: true })}`);
     drawStatusBoard("health", 266, 4, 104, 52, statusLabel("Health"), "Health", `${state.hearts}`, healthStatusTooltip());
 
@@ -10592,7 +11294,7 @@
     return window.FoodAnimalsRealityFxCanvas.revealDistortionState({
       distortSeconds: REALITY_REVEAL_DISTORT_SECONDS,
       idleTime: state.idleTime,
-      realityBroken: state.realityBroken,
+      realityBroken: realityBroken(),
       revealSeconds: REALITY_BREAK_REVEAL_SECONDS,
       timer: state.realityBreakTimer,
     });
@@ -10615,13 +11317,15 @@
       const y = Math.floor(glitchNoise(frame * 97 + i * 37) * H);
       const h = 2 + Math.floor(glitchNoise(frame * 103 + i * 41) * (9 + intensity * 24));
       const offset = Math.round((glitchNoise(frame * 109 + i * 43) - 0.5) * maxOffset);
-      ctx.drawImage(canvas, 0, y, W, h, offset, y, W, h);
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = i % 2 === 0
-        ? `rgba(70, 255, 99, ${0.08 * intensity})`
-        : `rgba(255, 55, 82, ${0.07 * intensity})`;
-      ctx.fillRect(Math.max(0, offset), y, W, h);
-      ctx.globalCompositeOperation = "source-over";
+      const tear = drawCanvasHorizontalTear(y, h, offset);
+      if (tear.tintW > 0) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = i % 2 === 0
+          ? `rgba(70, 255, 99, ${0.08 * intensity})`
+          : `rgba(255, 55, 82, ${0.07 * intensity})`;
+        ctx.fillRect(tear.tintX, tear.dy, tear.tintW, tear.dh);
+        ctx.globalCompositeOperation = "source-over";
+      }
     }
 
     ctx.fillStyle = `rgba(0, 4, 5, ${0.04 + intensity * 0.2})`;
@@ -11858,50 +12562,56 @@
   }
 
   function buttonIconId(button) {
-    const label = String(button.label || "").toLowerCase();
-    if (button === buttons.shopUpgrade || label.includes("lv ") || label.includes("max lv")) return "action_upgrade";
-    if (button === buttons.roll || label.includes("roll")) return "action_roll";
-    if (button === buttons.battle || label.includes("battle")) return "action_battle";
-    if (button === buttons.battleSpeed || label.includes("speed")) return "action_speed";
-    if (button === buttons.sell || label.includes("sell") || label.includes("scrap")) return "action_sell";
-    if (button === buttons.detach || label.includes("detach") || label.includes("strip")) return "action_detach";
+    const id = button?.id;
+    const label = String(button?.label || "").toLowerCase();
+    if (id === "shopUpgrade" || button === buttons.shopUpgrade || label.includes("lv ") || label.includes("max lv") || label.includes("rig ") || label.includes("max rig")) return "action_upgrade";
+    if (id === "roll" || button === buttons.roll || label.includes("roll") || label === "scan") return "action_roll";
+    if (id === "battle" || button === buttons.battle || label.includes("battle") || label === "deploy") return "action_battle";
+    if (id === "battleSpeed" || button === buttons.battleSpeed || label.includes("speed")) return "action_speed";
+    if (id === "sell" || button === buttons.sell || label.includes("sell") || label.includes("scrap")) return "action_sell";
+    if (id === "detach" || button === buttons.detach || label.includes("detach") || label.includes("strip")) return "action_detach";
     return null;
   }
 
   function buttonTooltip(button, enabled) {
-    const label = String(button.label || "");
-    if (button === buttons.shopUpgrade || label.startsWith("Lv ") || label === "Max Lv") {
+    const id = button?.id;
+    const label = String(button?.label || "");
+    if (id === "shopUpgrade" || button === buttons.shopUpgrade || label.startsWith("Lv ") || label === "Max Lv" || label.startsWith("Rig ") || label === "Max Rig") {
+      const maxed = label === "Max Lv" || label === "Max Rig" || nextShopUpgradeCost() === null;
       const tierNote = realityBroken()
-        ? "Per slot: Mk 2 entries can appear at Lv 3; Mk 3 entries can appear at max level."
+        ? "Per slot: Mk 2 entries can appear at Lv 3; Mk 3 entries can appear at Lv 5."
         : "Per slot: 2-star entries can appear at Lv 3; 3-star entries can appear at Lv 5.";
       return {
-        title: label === "Max Lv" ? (realityBroken() ? "Rig maxed" : "Shop maxed") : `${upgradeTerm()} ${realityBroken() ? "rig" : "shop"}`,
+        title: maxed ? (realityBroken() ? "Rig maxed" : "Shop maxed") : (realityBroken() ? "Upgrade rig" : `${upgradeTerm()} shop`),
         body: enabled
           ? `Raises ${realityBroken() ? "rig" : "shop"} level and improves rarity odds. ${tierNote}`
           : `Need more ${currencyTerm({ lower: true })} or already at max level. ${tierNote}`,
       };
     }
-    if (button === buttons.roll || label === "Roll") {
+    if (id === "roll" || button === buttons.roll || label === "Roll" || label === "Scan") {
       return {
-        title: `${rollTerm()} ${realityBroken() ? "scan" : "shop"}`,
+        title: realityBroken() ? "Scan stock" : `${rollTerm()} shop`,
         body: enabled ? `Refreshes unlocked ${realityBroken() ? "scan" : "shop"} slots.` : `Need more ${currencyTerm({ lower: true })} to ${rollTerm({ lower: true })}.`,
       };
     }
-    if (button === buttons.battle || label === "Battle") {
+    if (id === "battle" || button === buttons.battle || label === "Battle" || label === "Deploy") {
       return {
         title: realityBroken() ? "Deploy wave" : "Start pressure test",
         body: enabled ? (realityBroken() ? "Deploy against the next enemy team." : "Send the current pattern into the next pressure test.") : `Place at least one ${foodTerm({ lower: true })} first.`,
       };
     }
-    if (button === buttons.battleSpeed || label.startsWith("Speed")) {
+    if (id === "battleSpeed" || button === buttons.battleSpeed || label.startsWith("Speed")) {
       return {
         title: realityBroken() ? "Telemetry speed" : "Replay speed",
         body: realityBroken() ? "Cycles combat telemetry playback speed." : "Cycles fight replay speed.",
       };
     }
-    if (label.startsWith("Sell") || label.startsWith("Scrap")) return { title: realityBroken() ? "Scrap" : "Sell", body: "Refunds part of this entry's value." };
-    if (label.startsWith("Detach") || label.startsWith("Strip") || button.iconId === "action_detach") return { title: realityBroken() ? "Strip weapon" : "Detach topping", body: `Moves the equipped ${toppingTerm({ lower: true })} to an open bench slot.` };
-    if (label === "Next" || label === "Restart") return { title: label, body: label === "Restart" ? "Starts a new run." : "Moves to the next prep round." };
+    if (id === "sell" || button === buttons.sell || label.startsWith("Sell") || label.startsWith("Scrap")) return { title: realityBroken() ? "Scrap" : "Sell", body: "Refunds part of this entry's value." };
+    if (id === "detach" || button === buttons.detach || label.startsWith("Detach") || label.startsWith("Strip") || button.iconId === "action_detach") return { title: realityBroken() ? "Strip weapon" : "Detach topping", body: `Moves the equipped ${toppingTerm({ lower: true })} to an open bench slot.` };
+    if (id === "next" || button === buttons.next || label === "Next" || label === "Restart" || label === "Reboot") {
+      const isRestart = label === "Restart" || label === "Reboot" || (state.phase === "result" && state.hearts <= 0);
+      return { title: label, body: isRestart ? "Starts a new run." : "Moves to the next prep round." };
+    }
     return label ? { title: label, body: "" } : null;
   }
 
@@ -11931,8 +12641,10 @@
   }
 
   function openCombatLedgerReview() {
-    if (!state.lastCombatLedger) return false;
+    if (!state.lastCombatLedger || state.lastCombatLedger.compacted) return false;
+    if (state.combatLedgerReview.open && !modalTransitionClosing("ledger")) return true;
     state.combatLedgerReview.open = true;
+    state.combatLedgerReview.participantScrollOffset = 0;
     startModalTransition("ledger", "enter");
     playGameSfx("ui-confirm", { volume: 0.45 });
     return true;
@@ -11956,7 +12668,7 @@
   }
 
   function optionsMenuCanOpen() {
-    return window.FoodAnimalsOptionsMenuRuntime.canOpen(state);
+    return !mergeCutsceneBlocksInput() && window.FoodAnimalsOptionsMenuRuntime.canOpen(state);
   }
 
   function openOptionsMenu() {
@@ -11971,6 +12683,7 @@
   function closeOptionsMenu() {
     if (!state.optionsMenu.open) return false;
     if (modalTransitionClosing("options")) return true;
+    cancelActivePointerInteraction(null, { silent: true });
     startModalTransition("options", "exit");
     window.FoodAnimalsOptionsMenuRuntime.close(state);
     state.message = state.phase === "battle" ? "Battle" : state.phase === "result" ? "Result" : realityBroken() ? themedArena(currentArena()).short : "Prep";
@@ -12336,12 +13049,22 @@
     ctx.font = horror ? "900 12px Inter, sans-serif" : "800 12px Inter, sans-serif";
     const saveLine = state.message === "Save unavailable"
       ? state.message
+      : state.optionsMenu.exitWithoutSaveReady
+      ? "Save unavailable"
       : state.optionsMenu.savedAt ? `Saved ${new Date(state.optionsMenu.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Save before leaving the table.";
-    fitText(horror ? saveLine.toUpperCase() : saveLine, panel.x + 30, panel.y + 100, panel.w - 60, ctx.font, horror ? "#ffd15b" : themeColor("muted", "#6a4b35"));
+    fitText(
+      horror ? saveLine.toUpperCase() : saveLine,
+      panel.x + 30,
+      panel.y + 100,
+      panel.w - 60,
+      ctx.font,
+      state.optionsMenu.exitWithoutSaveReady ? themeColor("danger", "#d9573c") : (horror ? "#ffd15b" : themeColor("muted", "#6a4b35")),
+    );
 
     layout.sliders.forEach(drawOptionsSlider);
     layout.buttons.forEach((button) => {
       const selected = state.optionsMenu.selected === button.id;
+      const buttonLabel = button.id === "exit" && state.optionsMenu.exitWithoutSaveReady ? "Exit Unsaved" : button.label;
       roundedRect(button.rect.x, button.rect.y, button.rect.w, button.rect.h, 7);
       if (horror) {
         const buttonGradient = ctx.createLinearGradient(button.rect.x, button.rect.y, button.rect.x, button.rect.y + button.rect.h);
@@ -12372,7 +13095,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       fitText(
-        button.label,
+        buttonLabel,
         button.rect.x + button.rect.w / 2,
         button.rect.y + 23,
         button.rect.w - 20,
@@ -12381,8 +13104,10 @@
         "center",
       );
       registerTooltip(button.rect.x, button.rect.y, button.rect.w, button.rect.h, {
-        title: button.label,
-        body: button.id === "exit" ? "Saves this run and returns to the main menu." : button.id === "save" ? "Stores this run for Continue Run." : "Closes this menu.",
+        title: buttonLabel,
+        body: button.id === "exit"
+          ? (state.optionsMenu.exitWithoutSaveReady ? "Leave to the main menu without saving." : "Saves this run and returns to the main menu.")
+          : button.id === "save" ? "Stores this run for Continue Run." : "Closes this menu.",
       });
     });
     ctx.restore();
@@ -12690,6 +13415,7 @@
   function drawResult() {
     const battle = visibleBattle();
     if (battle) drawBattle(battle);
+    state.tooltipTargets = [];
     drawParticles();
     const panelAlpha = resultTransitionAlpha();
     ctx.save();
@@ -13106,10 +13832,10 @@
     ctx.strokeStyle = "rgba(255, 42, 74, 0.72)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(badgeX + 4, badgeY + 3);
-    ctx.lineTo(badgeX + badgeW - 4, badgeY + 3);
-    ctx.moveTo(badgeX + 5, badgeY + badgeH - 4);
-    ctx.lineTo(badgeX + badgeW - 5, badgeY + badgeH - 4);
+    ctx.moveTo(badgeX + 4, badgeY + 2);
+    ctx.lineTo(badgeX + badgeW - 4, badgeY + 2);
+    ctx.moveTo(badgeX + 5, badgeY + badgeH - 2);
+    ctx.lineTo(badgeX + badgeW - 5, badgeY + badgeH - 2);
     ctx.stroke();
     ctx.fillStyle = "#caffe0";
     ctx.font = "900 8px Inter, sans-serif";
@@ -13131,7 +13857,7 @@
     const tagW = 31;
     const tagH = 10;
     const tagX = x + w / 2 - tagW - 6;
-    const startY = y - h / 2 + 24;
+    const startY = y - h / 2 + 28;
     const colors = {
       merge: horror ? ["rgba(12, 40, 23, 0.94)", "#5fff75", "#d9ffe4"] : ["rgba(207, 255, 221, 0.94)", "#16974e", "#0b6a38"],
       favorite: horror ? ["rgba(44, 24, 12, 0.94)", "#ffd15b", "#fff0ba"] : ["rgba(255, 239, 185, 0.96)", "#c27619", "#663a0d"],
@@ -13164,7 +13890,7 @@
   }
 
   function drawItemCarrierPreviewOverlay() {
-    if (state.phase !== "prep" || state.codexOpen) return;
+    if (state.phase !== "prep" || state.codexOpen || state.mergeCutscene) return;
     const preview = activeItemCarrierPreview();
     if (!preview?.carriers?.length) return;
     preview.carriers.forEach((carrier) => drawItemCarrierHighlight(carrier, preview.item));
@@ -13584,7 +14310,7 @@
       return false;
     }
     if (drag.area === "shop") return area === "bench" || area === "board";
-    if (drag.area === "bench") return area === "bench" || area === "board";
+    if (drag.area === "bench") return (area === "bench" || area === "board") && (area !== drag.area || index !== drag.index);
     if (drag.area === "board") {
       if (area !== "bench" && area !== "board") return false;
       return area !== drag.area || index !== drag.index;
@@ -13621,11 +14347,14 @@
         if (area === "itemBench") {
           if (!itemBenchSlotAccepts(index, drag.unit)) return false;
           if (!target) return true;
+          if (drag.area === "drinks") return isDrink(target) || (isItem(target) && firstEmptyItemStorage(target) !== null);
           return isItemStorageArea(drag.area) && itemStorageAccepts(drag.area, drag.index, target);
         }
         if (area === "bench") {
-          if (drag.area === "bench") return index !== drag.index;
-          return !target && (drag.area !== area || index !== drag.index);
+          if (isUnit(target)) return false;
+          if (!target) return drag.area !== area || index !== drag.index;
+          if (drag.area === "drinks") return isDrink(target) || (isItem(target) && firstEmptyItemStorage(target) !== null);
+          return isItemStorageArea(drag.area) && itemStorageAccepts(drag.area, drag.index, target) && (drag.area !== area || index !== drag.index);
         }
         return false;
       }
@@ -13637,8 +14366,8 @@
       if (area === "bench") {
         if (drag.area === "equipment") return !target || (isUnit(target) && !target.item);
         if (isUnit(target)) return !target.item;
-        if (drag.area === "bench") return index !== drag.index;
-        return !target && (drag.area !== area || index !== drag.index);
+        if (!target) return drag.area !== area || index !== drag.index;
+        return isItemStorageArea(drag.area) && itemStorageAccepts(drag.area, drag.index, target) && (drag.area !== area || index !== drag.index);
       }
       return isUnit(target) && !target.item;
     }
@@ -13646,6 +14375,7 @@
     if (drag.area === "shop") return canMergeShopEntryIntoSlot(drag.unit, area, index);
     if (drag.area === "bench" && area === "bench") return index !== drag.index;
     if (drag.area === "bench" && area === "board") return isUnit(target);
+    if (drag.area === "board" && area === "bench") return isUnit(target);
     return drag.area === "board" && area === "board" && isUnit(target);
   }
 
@@ -13676,6 +14406,7 @@
         fontSize: 5.5,
         minWidth: 22,
         gap: 2,
+        fitRow: true,
       });
       drawUpgradeStars(unit.tier, x, bottom - 25, 9, "center");
       ctx.textAlign = "center";
@@ -13844,6 +14575,7 @@
     const layout = window.FoodAnimalsCardCanvas.traitChipLayout(traits, x, y, maxWidth, {
       ...options,
       textFor: traitDisplayText,
+      shortTextFor: (traitId) => traitInfo(traitId).short || traitDisplayText(traitId),
       measure: measureTextWidth,
     });
     layout.chips.forEach((chip) => {
@@ -13876,7 +14608,7 @@
       ctx.fillStyle = realityBroken() ? themeColor("chipText", "#06100c") : "#16392d";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(text, chip.x + chip.w / 2, chip.y + 8, chip.w - 5);
+      ctx.fillText(text, chip.x + chip.w / 2, chip.y + chip.h / 2 + 1, Math.max(1, chip.w - 5));
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
     });
@@ -14035,6 +14767,38 @@
     state.tooltipTargets.push(...arenaPanelTooltips);
   }
 
+  function arenaBattleChipText(text) {
+    return String(text || "")
+      .replace(/\.$/, "")
+      .replace(/\bunits start a little\b/gi, "start")
+      .replace(/\bunits start\b/gi, "start")
+      .replace(/\bunits take more damage\b/gi, "+DMG taken")
+      .replace(/\btakes more damage\b/gi, "+DMG taken")
+      .replace(/\bunits spool\b/gi, "spool")
+      .replace(/\bstarts\b/gi, "")
+      .replace(/\bstart\b/gi, "")
+      .replace(/\bTheir statuses last longer\b/gi, "Longer statuses")
+      .replace(/\bFirst hits hit harder\b/gi, "First hits +DMG")
+      .replace(/\bOpening hits strike harder\b/gi, "Opening +DMG")
+      .replace(/\bFront rows are\b/gi, "Front rows")
+      .replace(/\bsupport is degraded\b/gi, "support down")
+      .replace(/\bsupport is softer\b/gi, "support down")
+      .replace(/\bsupport strengthens\b/gi, "support up")
+      .replace(/\bsupport stronger\b/gi, "support up")
+      .replace(/\bdamage rises\b/gi, "+DMG")
+      .replace(/\battacks cycle\b/gi, "cycles")
+      .replace(/\battacks\b/gi, "")
+      .replace(/\battack\b/gi, "")
+      .replace(/\bteams delay\b/gi, "delays")
+      .replace(/\bramps after (\d+s)\b/gi, "ramps $1+")
+      .replace(/\bBack-row\b/gi, "Back")
+      .replace(/\bConvoy\/Thermal\/Shrapnel\b/gi, "Convoy/Therm/Shrap")
+      .replace(/\bSnack\/Breakfast fronts hold\b/gi, "Snack/Brkfst hold")
+      .replace(/\bShrapnel\/Dawn fronts hold\b/gi, "Shrapnel/Dawn hold")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   function drawArenaBattlePanelArtwork() {
     const arena = themedArena(currentArena());
     const x = 642;
@@ -14078,10 +14842,10 @@
       ctx.font = "900 6px Inter, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(helpful ? "UP" : "DN", chipX + 12, chipY - 3);
+      ctx.fillText(helpful ? "UP" : "DN", chipX + 9, chipY - 3);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      fitText(effect.text, chipX + 27, chipY, chipW - 31, "700 7px Inter, sans-serif", colors.text);
+      fitTextComplete(arenaBattleChipText(effect.text), chipX + 18, chipY, chipW - 21, "700 7px Inter, sans-serif", colors.text, 5.5);
     });
   }
 
@@ -14445,23 +15209,29 @@
   }
 
   function toppingEffectGroup(item) {
-    if (item.sellBonusGold || item.surviveGold || item.firstItemDiscountGold || item.sameLineShopChancePct) return "economy";
     if (
-      item.maxHpBonusPct || item.shieldAfterAttackPct || item.hitShieldPct || item.startShieldPct ||
-      item.frontDamageReductionPct || item.reviveHpPct || item.statusDamageReductionPct || item.decoyHpPct ||
-      item.aoeDamageReductionPct || item.shieldCapBonusPct || item.teamOverhealShieldPct ||
-      item.shieldCrackleDamagePct
+      item.sellBonusGold || item.surviveGold || item.firstItemDiscountGold || item.sameLineShopChancePct ||
+      item.economyPulseShieldPct || item.economyPulseAttackBoostPct || item.mergeProgressBonus
+    ) return "economy";
+    if (
+      item.maxHpBonusPct || item.onAttackShieldPct || item.onHitShieldPct || item.adjacentStartShieldPct ||
+      item.adjacentPulseShieldPct || item.frontRowDamageReductionPct || item.deathSaveShieldPct ||
+      item.statusDurationReductionPct || item.statusDamageReductionPct || item.decoyHpPct ||
+      item.shieldCapBonusPct || item.overhealShieldPct || item.teamOverhealShieldPct ||
+      item.shieldCrackleDamagePct || item.firstHitRedirect
     ) return "defense";
     if (
-      item.healShieldBonusPct || item.healEveryThird || item.allyHastePct || item.supportSharePct ||
-      item.cleanseInterval || item.supportAttackBuffPct || item.teamHastePct || item.supportRowEchoPct ||
-      item.extraAdjacentHealPct
+      item.supportBonusPct || item.selfHealPct || item.supportHastePct || item.receivedSupportSharePct ||
+      item.firstDebuffCleanseHealPct || item.supportAttackBuffPct || item.adjacentStartAttackBuffPct ||
+      item.adjacentPulseAttackBuffPct || item.teamHastePct || item.supportRowEchoPct || item.extraAdjacentHealPct
     ) return "support";
     if (
-      item.damageBonusPct || item.attackSpeedPct || item.abilityPowerBonusPct || item.burnDamagePerSecond ||
-      item.markDamagePct || item.glassDamageBonusPct || item.splashDamagePct || item.lateFightDamagePct ||
-      item.comebackDamagePct || item.bounceDamagePct || item.firstAttacksBonusPct || item.teamVulnerabilityPct ||
-      item.executeSplashBonusPct || item.executeSplashDamagePct || item.periodicDamage || item.periodicDamagePct
+      item.damageBonusPct || item.attackSpeedPct || item.abilityPowerBonusPct || item.burnDamagePct ||
+      item.lowHpBurnDamagePct || item.markDamagePct || item.splashDamagePct || item.lateFightDamagePct ||
+      item.lowHpAttackSpeedPct || item.lowHpLifestealPct || item.bounceDamagePct || item.pierceDamagePct ||
+      item.shieldedAttackBonusPct || item.shieldedAttackSpeedPct || item.shieldedTargetDamagePct ||
+      item.firstAttacksBonusPct || item.teamVulnerabilityPct || item.executeSplashBonusPct ||
+      item.executeSplashDamagePct || item.periodicDamage || item.periodicDamagePct
     ) return "offense";
     return "utility";
   }
@@ -14818,10 +15588,6 @@
   }
 
   function fitCodexText(text, x, y, maxWidth, font, color, minPx = 6.5) {
-    if (!realityBroken()) {
-      fitText(text, x, y, maxWidth, font, color);
-      return;
-    }
     fitTextComplete(text, x, y, maxWidth, font, color, minPx);
   }
 
@@ -14909,7 +15675,7 @@
     drawCodexEntryList(entries);
     if (!entry) drawCodexEmptyDetails();
     else if (state.codexTab === "food") drawCodexAnimalDetails(entry);
-    else drawCodexItemDetails(makeItem(entry.id), state.codexTab);
+    else drawCodexItemDetails(codexItemFor(entry.id), state.codexTab);
     ctx.restore();
   }
 
@@ -14924,11 +15690,16 @@
       ctx.strokeStyle = active ? themeColor("accent", "#16392d") : themeColor("borderDim", "rgba(22, 57, 45, 0.18)");
       ctx.lineWidth = active ? 2 : 1;
       ctx.stroke();
-      ctx.fillStyle = active ? themeColor("primary", "#fff7dc") : themeColor("muted", "#16392d");
-      ctx.font = "900 12px Inter, sans-serif";
-      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(copy(["ui", "panels", tab.id], tab.label), rect.x + rect.w / 2, rect.y + rect.h / 2 + 1);
+      fitText(
+        copy(["ui", "panels", tab.id], tab.label),
+        rect.x + rect.w / 2,
+        rect.y + rect.h / 2 + 1,
+        rect.w - 10,
+        "900 12px Inter, sans-serif",
+        active ? themeColor("primary", "#fff7dc") : themeColor("muted", "#16392d"),
+        "center",
+      );
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
     });
@@ -15047,7 +15818,7 @@
     const y = CODEX_LIST.y - 34;
     const w = CODEX_PANEL.x + CODEX_PANEL.w - x - 28;
     drawCodexInnerPanel(x, y, w, CODEX_LIST.h + 52);
-    ctx.fillStyle = "#16392d";
+    ctx.fillStyle = themeColor("primary", "#16392d");
     ctx.font = "900 18px Inter, sans-serif";
     ctx.fillText("No matches", x + 24, y + 48);
   }
@@ -15099,25 +15870,26 @@
     drawCodexInnerPanel(x, y, w, CODEX_LIST.h + 52);
 
     drawCodexAnimalPreview(animal, unit, selectedMeal, x, y);
-    if (!selectedMeal) drawUpgradeStars(selectedTier, x + 73, y + 148, 9, "center");
+    if (!selectedMeal) drawUpgradeStars(selectedTier, x + 73, y + 142, 9, "center");
     drawCodexAttackParticlePreview(animal, x + w - 42, y + 82, 34);
 
     const previewRect = codexPreviewRect();
     const headerParticleReserve = 88;
     const headerX = Math.round(previewRect.x + previewRect.w + 16);
     const headerRight = Math.round(x + w - headerParticleReserve);
+    const titleTextW = Math.max(96, Math.round(x + w - 16 - headerX));
     const headerTextW = Math.max(96, headerRight - headerX);
-    const traitX = headerX + 52;
+    const traitX = headerX + 46;
     const traitW = Math.max(38, headerRight - traitX);
     ctx.fillStyle = "#16392d";
     ctx.font = "900 20px Inter, sans-serif";
-    fitCodexText(displayCatalogName(animal), headerX, y + 36, headerTextW, "900 20px Inter, sans-serif", themeColor("primary", "#16392d"), 9);
-    fitCodexText(selectedMeal ? form.name : displayCatalogForm(animal, selectedTier, "name"), headerX, y + 64, headerTextW, "900 16px Inter, sans-serif", themeColor("primary", "#16392d"), 8.2);
+    fitCodexText(displayCatalogName(animal), headerX, y + 36, titleTextW, "900 20px Inter, sans-serif", themeColor("primary", "#16392d"), 9);
+    fitCodexText(selectedMeal ? form.name : displayCatalogForm(animal, selectedTier, "name"), headerX, y + 64, headerTextW, "900 16px Inter, sans-serif", themeColor("primary", "#16392d"), 7);
     ctx.fillStyle = themeColor("muted", "#6a4b35");
     ctx.font = "800 12px Inter, sans-serif";
-    fitCodexText(`${displayRoleLabel(animal.role) || displayEntryTypeLabel(unit)} - ${familyLabel(animal.family)}`, headerX, y + 84, headerTextW, "800 12px Inter, sans-serif", themeColor("muted", "#6a4b35"), 8);
+    fitCodexText(`${displayRoleLabel(animal.role) || displayEntryTypeLabel(unit)} - ${familyLabel(animal.family)}`, headerX, y + 84, headerTextW, "800 12px Inter, sans-serif", themeColor("muted", "#6a4b35"), 6);
     drawRarityBadge(headerX, y + 99, animal.rarity, "small");
-    drawTraitChips(animal.traits || [], traitX, y + 99, traitW, { maxRows: 2, fontSize: 8, minWidth: 38, rowHeight: 16 });
+    drawTraitChips(animal.traits || [], traitX, y + 99, traitW, { maxRows: 2, fontSize: 7, minWidth: 30, gap: 2, rowHeight: 15, chipHeight: 13 });
 
     const metricY = y + 154;
     drawInfoMetric("ATK", unit.atk, x + 20, metricY, 56);
@@ -15159,21 +15931,67 @@
     drawCodexDefeatStillImage(mealImage, mealCenterX, y + 268, 52, 44, 0.9);
     fitText(realityBroken() ? "Wreck" : "Meal", mealRect.x + 5, y + 313, mealRect.w - 10, "800 8px Inter, sans-serif", themeColor("muted", "#6a4b35"));
 
-    const favoriteH = drawCodexFavoriteToppingDetails(unit, x + 20, y + 328, w - 40);
-    const effectsTitleY = y + 328 + favoriteH + 12;
-    ctx.fillStyle = themeColor("primary", "#16392d");
-    ctx.font = "900 12px Inter, sans-serif";
-    ctx.fillText("Effects by level", x + 20, effectsTitleY);
-    drawCodexLevelEffectFullRows(
-      (animal.forms || []).slice(0, 4).map((_, index) => ({
-        label: `Lv ${index + 1}`,
-        text: abilitySpecLine(codexUnitFor(animal, index + 1)),
-      })),
-      x + 20,
-      effectsTitleY + 15,
-      w - 40
-    );
+    const panelH = CODEX_LIST.h + 52;
+    const panelBottom = y + panelH - 10;
+    const levelRows = (animal.forms || []).slice(0, 4).map((_, index) => ({
+      label: `Lv ${index + 1}`,
+      text: abilitySpecLine(codexUnitFor(animal, index + 1)),
+    }));
+    const bottomStartY = y + 328;
+    const availableBottomH = Math.max(80, panelBottom - bottomStartY);
+    const defaultFavH = measureCodexFavoriteToppingHeight(unit, w - 40, false);
+    const defaultRowsH = measureCodexLevelEffectRowsHeight(levelRows, w - 40, false);
+    const compactDetails = defaultFavH + 25 + defaultRowsH > availableBottomH;
 
+    ctx.save();
+    roundedRect(x + 4, y + 4, w - 8, panelH - 8, 8);
+    ctx.clip();
+    const favoriteH = drawCodexFavoriteToppingDetails(unit, x + 20, bottomStartY, w - 40, { compact: compactDetails });
+    const titleGap = compactDetails ? 10 : 12;
+    const rowGap = compactDetails ? 12 : 15;
+    const effectsTitleY = bottomStartY + favoriteH + titleGap;
+    ctx.fillStyle = themeColor("primary", "#16392d");
+    ctx.font = compactDetails ? "900 11px Inter, sans-serif" : "900 12px Inter, sans-serif";
+    ctx.fillText("Effects by level", x + 20, effectsTitleY);
+    const remainingForRows = Math.max(48, panelBottom - (effectsTitleY + rowGap));
+    drawCodexLevelEffectFullRows(
+      levelRows,
+      x + 20,
+      effectsTitleY + rowGap,
+      w - 40,
+      { compact: compactDetails, maxHeight: remainingForRows },
+    );
+    ctx.restore();
+  }
+
+  function measureCodexFavoriteToppingHeight(unit, maxWidth, compact = false) {
+    const favorite = favoriteToppingFor(unit);
+    if (!favorite) return 0;
+    const specs = favorite.specs || favoriteToppingSpecLines(unit);
+    const lineHeight = compact ? 7.5 : 8.5;
+    const specFont = compact ? "800 7.25px Inter, sans-serif" : "800 8px Inter, sans-serif";
+    const iconSize = compact ? 40 : 48;
+    const iconPad = 8;
+    const specW = maxWidth - iconSize - iconPad - 24;
+    ctx.font = specFont;
+    const specRows = specs.reduce((total, line) => total + wrappedTextLines(line, specW).length, 0);
+    const minH = compact ? 58 : 78;
+    const headerPad = compact ? 24 : 34;
+    return Math.max(minH, headerPad + specRows * lineHeight + Math.max(0, specs.length - 1) * (compact ? 1 : 2));
+  }
+
+  function measureCodexLevelEffectRowsHeight(rows, maxWidth, compact = false) {
+    const labelW = 28;
+    const gap = 9;
+    const textW = maxWidth - labelW - gap;
+    const lineHeight = compact ? 8.2 : 9.5;
+    const minRowH = compact ? 13 : 15;
+    const textFont = compact ? "800 7.5px Inter, sans-serif" : "800 8.5px Inter, sans-serif";
+    ctx.font = textFont;
+    return rows.reduce((total, row) => {
+      const lines = wrappedTextLines(row.text, textW);
+      return total + Math.max(minRowH, lines.length * lineHeight + (compact ? 2 : 3)) + 1;
+    }, 0);
   }
 
   function drawCodexAttackParticlePreview(animal, centerX, centerY, radius) {
@@ -15194,21 +16012,21 @@
     ctx.imageSmoothingEnabled = true;
   }
 
-  function drawCodexFavoriteToppingDetails(unit, x, y, maxWidth) {
+  function drawCodexFavoriteToppingDetails(unit, x, y, maxWidth, options = {}) {
     const favorite = favoriteToppingFor(unit);
     if (!favorite) return 0;
+    const compact = Boolean(options.compact);
     const item = itemInfo(favorite.itemId);
     const specs = favorite.specs || favoriteToppingSpecLines(unit);
-    const lineHeight = 8.5;
-    const specFont = "800 8px Inter, sans-serif";
+    const lineHeight = compact ? 7.5 : 8.5;
+    const specFont = compact ? "800 7.25px Inter, sans-serif" : "800 8px Inter, sans-serif";
     ctx.font = specFont;
-    const iconSize = 48;
+    const iconSize = compact ? 40 : 48;
     const iconPad = 8;
     const textX = x + iconSize + iconPad + 12;
     const textW = maxWidth - iconSize - iconPad - 50;
     const specW = maxWidth - iconSize - iconPad - 24;
-    const specRows = specs.reduce((total, line) => total + wrappedTextLines(line, specW).length, 0);
-    const cardH = Math.max(78, 34 + specRows * lineHeight + Math.max(0, specs.length - 1) * 2);
+    const cardH = measureCodexFavoriteToppingHeight(unit, maxWidth, compact);
 
     roundedRect(x, y, maxWidth, cardH, 7);
     ctx.fillStyle = themeColor("panelSoft", "rgba(255, 249, 214, 0.78)");
@@ -15217,58 +16035,80 @@
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    roundedRect(x + 8, y + 10, iconSize, iconSize, 8);
+    const iconY = y + (compact ? 8 : 10);
+    roundedRect(x + 8, iconY, iconSize, iconSize, 8);
     ctx.fillStyle = realityBroken() ? "rgba(6, 16, 18, 0.92)" : "rgba(255,255,255,0.8)";
     ctx.fill();
     ctx.strokeStyle = themeColor("borderDim", "rgba(106, 75, 53, 0.16)");
     ctx.lineWidth = 1;
     ctx.stroke();
-    drawItemIcon(item, x + 8 + iconSize / 2, y + 10 + iconSize / 2, 22);
-    fitText(favorite.itemName, textX, y + 17, textW, "900 10px Inter, sans-serif", themeColor("primary", "#16392d"));
-    roundedRect(x + maxWidth - 30, y + 8, 22, 14, 5);
+    drawItemIcon(item, x + 8 + iconSize / 2, iconY + iconSize / 2, compact ? 18 : 22);
+    fitText(favorite.itemName, textX, y + (compact ? 15 : 17), textW, compact ? "900 9.5px Inter, sans-serif" : "900 10px Inter, sans-serif", themeColor("primary", "#16392d"));
+    roundedRect(x + maxWidth - 30, y + (compact ? 6 : 8), 22, 14, 5);
     ctx.fillStyle = "#f1cf75";
     ctx.fill();
     ctx.fillStyle = realityBroken() ? "#07100b" : "#16392d";
     ctx.font = "900 6.5px Inter, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("FAV", x + maxWidth - 19, y + 15);
+    ctx.fillText("FAV", x + maxWidth - 19, y + (compact ? 13 : 15));
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
 
     ctx.fillStyle = themeColor("muted", "#6a4b35");
     ctx.font = specFont;
-    let lineY = y + 32;
+    let lineY = y + (compact ? 27 : 32);
     specs.forEach((line) => {
       const drawnRows = drawWrappedTextFull(line, textX, lineY, specW, lineHeight);
-      lineY += drawnRows * lineHeight + 2;
+      lineY += drawnRows * lineHeight + (compact ? 1 : 2);
     });
     return cardH;
   }
 
-  function drawCodexLevelEffectFullRows(rows, x, y, maxWidth) {
+  function drawCodexLevelEffectFullRows(rows, x, y, maxWidth, options = {}) {
     const labelW = 28;
     const gap = 9;
     const textX = x + labelW + gap;
     const textW = maxWidth - labelW - gap;
-    const lineHeight = 9.5;
-    const textFont = "800 8.5px Inter, sans-serif";
+    let compact = Boolean(options.compact);
+    const maxHeight = Number.isFinite(options.maxHeight) ? options.maxHeight : Infinity;
+    let fontSize = compact ? 7.5 : 8.5;
+    let lineHeight = compact ? 8.2 : 9.5;
+    let minRowH = compact ? 13 : 15;
+    let rowGap = 1;
+    let textFont = `800 ${fontSize}px Inter, sans-serif`;
+    const measureTotal = () => {
+      ctx.font = textFont;
+      return rows.reduce((total, row) => {
+        const lines = wrappedTextLines(row.text, textW);
+        return total + Math.max(minRowH, lines.length * lineHeight + 2) + rowGap;
+      }, 0);
+    };
+    while (measureTotal() > maxHeight && fontSize > 6.2) {
+      compact = true;
+      fontSize = Math.max(6.2, Number((fontSize - 0.4).toFixed(2)));
+      lineHeight = Math.max(7, Number((lineHeight - 0.45).toFixed(2)));
+      minRowH = Math.max(11, minRowH - 0.8);
+      rowGap = 0.5;
+      textFont = `800 ${fontSize}px Inter, sans-serif`;
+    }
+    const badgeH = Math.min(14, Math.max(11, Math.round(minRowH - 1)));
     ctx.font = textFont;
     let rowY = y;
-    rows.forEach((row, index) => {
+    rows.forEach((row) => {
       const lines = wrappedTextLines(row.text, textW);
-      const rowH = Math.max(15, lines.length * lineHeight + 3);
-      roundedRect(x, rowY - 11, labelW, 14, 4);
+      const rowH = Math.max(minRowH, lines.length * lineHeight + 2);
+      roundedRect(x, rowY - badgeH + 3, labelW, badgeH, 4);
       ctx.fillStyle = themeColor("panelSoft", "rgba(255, 249, 214, 0.82)");
       ctx.fill();
       ctx.strokeStyle = themeColor("borderDim", "rgba(22, 57, 45, 0.16)");
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = themeColor("primary", "#16392d");
-      ctx.font = "900 7px Inter, sans-serif";
+      ctx.font = compact ? "900 6.5px Inter, sans-serif" : "900 7px Inter, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(row.label, x + labelW / 2, rowY - 4);
+      ctx.fillText(row.label, x + labelW / 2, rowY - badgeH / 2 + 3);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
       ctx.fillStyle = themeColor("muted", "#6a4b35");
@@ -15276,7 +16116,7 @@
       lines.forEach((line, lineIndex) => {
         ctx.fillText(line, textX, rowY + lineIndex * lineHeight);
       });
-      rowY += rowH + 1;
+      rowY += rowH + rowGap;
     });
   }
 
@@ -15286,7 +16126,7 @@
     const w = CODEX_PANEL.x + CODEX_PANEL.w - x - 28;
     const typeLabel = tabId === "drinks" ? copy("ui.types.drink", "Drink") : copy("ui.types.topping", "Topping");
     const selectedTier = codexSelectedItemTier();
-    const selectedItem = makeItem(item.id, selectedTier);
+    const selectedItem = codexItemFor(item.id, selectedTier);
     drawCodexInnerPanel(x, y, w, CODEX_LIST.h + 52);
 
     drawItemIcon(selectedItem, x + 58, y + 82, 42);
@@ -15317,7 +16157,7 @@
     ctx.font = "900 13px Inter, sans-serif";
     ctx.fillText("Forms", x + 20, y + 234);
     for (let tier = 1; tier <= MAX_ITEM_TIER; tier += 1) {
-      const formItem = makeItem(item.id, tier);
+      const formItem = codexItemFor(item.id, tier);
       const fx = x + 48 + (tier - 1) * 96;
       const rect = codexItemFormRect(tier - 1);
       const selected = tier === selectedTier;
@@ -15344,7 +16184,7 @@
           const tier = index + 1;
           return {
             label: `Lv ${tier}`,
-            text: drinkStatLevelEffectLine(makeItem(item.id, tier)),
+            text: drinkStatLevelEffectLine(codexItemFor(item.id, tier)),
           };
         }),
         x + 20,
@@ -15365,7 +16205,7 @@
         const tier = index + 1;
         return {
           label: `Lv ${tier}`,
-          text: itemCompactSpecLine(makeItem(item.id, tier)),
+          text: itemCompactSpecLine(codexItemFor(item.id, tier)),
         };
       }),
       x + 20,
@@ -17525,7 +18365,8 @@
 
   function teamIntelInteractive() {
     return !renderRecovery.paused && prepBonusVisible() && !getSelectedRef() && !state.drag && !state.optionsMenu.open &&
-      !state.level10RevealCutscene && !state.finalTabsStoryTransition && !modalTransitionClosing("codex");
+      !state.level10RevealCutscene && !state.finalTabsStoryTransition && !hasBattleBlockingTransition() &&
+      !state.phaseTransition && !mergeCutsceneBlocksInput() && !modalTransitionClosing("codex") && !modalTransitionClosing("options");
   }
 
   function scrollTeamIntel(offset) {
@@ -17674,7 +18515,7 @@
           maxRows: 1, fontSize: 7, minWidth: 24, pairingItem: item,
         });
       }
-      drawInfoMetric("COST", { currency: entryCost(item) }, metricXs[0], itemMetricY, metricWs[0]);
+      drawInfoMetric("COST", { currency: ref.area === "shop" ? purchaseCost(item, ref.index) : entryCost(item) }, metricXs[0], itemMetricY, metricWs[0]);
       drawInfoMetric(stat.label, stat.value, metricXs[1], itemMetricY, metricWs[1]);
       drawInfoMetric("LV", `${itemTier(item.tier)}/${MAX_ITEM_TIER}`, metricXs[2], itemMetricY, metricWs[2]);
       drawInfoMetric("TYPE", displayEntryTypeLabel(item), metricXs[3], itemMetricY, metricWs[3]);
@@ -17816,9 +18657,10 @@
       });
       const heartDamage = state.lastCombatLedger?.heartDamage || 0;
       if (heartDamage > 0) {
-        ctx.fillStyle = "#9b3028";
+        const damageColor = themeColor("danger", "#9b3028");
+        ctx.fillStyle = damageColor;
         ctx.font = "900 10px Inter, sans-serif";
-        fitText(`-${heartDamage} health`, 925, 156, 52, "900 10px Inter, sans-serif", "#9b3028");
+        fitText(`-${heartDamage} ${horror ? "hull" : "health"}`, 925, 156, 52, "900 10px Inter, sans-serif", damageColor);
       }
     }
     drawCombatLedger(state.lastCombatLedger, 720, 188, 268);
@@ -17859,10 +18701,16 @@
     ctx.fillStyle = themeColor("primary", "#16392d");
     ctx.font = "900 12px Inter, sans-serif";
     ctx.fillText(copy("ui.result.ledger", "Combat ledger"), x, y);
-    if (!ledger) {
+    if (!ledger || ledger.compacted) {
       ctx.fillStyle = themeColor("muted", "#6a4b35");
       ctx.font = "700 11px Inter, sans-serif";
-      ctx.fillText(copy("ui.result.noLedger", "No combat details captured."), x, y + 20);
+      ctx.fillText(
+        ledger?.compacted
+          ? copy("ui.result.compactedLedger", "Combat details are cleared on reload.")
+          : copy("ui.result.noLedger", "No combat details captured."),
+        x,
+        y + 20,
+      );
       return;
     }
     drawCombatLedgerDetailsButton(combatLedgerDetailsButtonRect(x, y, maxWidth), Boolean(state.combatLedgerReview?.open));
@@ -18050,11 +18898,24 @@
   }
 
   function combatLedgerReviewRects(ledger) {
-    return window.FoodAnimalsCombatLedgerCanvas.reviewRects({
+    const rects = window.FoodAnimalsCombatLedgerCanvas.reviewRects({
       panel: COMBAT_LEDGER_REVIEW_PANEL,
       units: combatLedgerReviewUnits(ledger),
       filters: COMBAT_LEDGER_REVIEW_FILTERS,
+      participantScrollOffset: state.combatLedgerReview?.participantScrollOffset || 0,
     });
+    if (state.combatLedgerReview) {
+      state.combatLedgerReview.participantScrollOffset = rects.participantScrollOffset;
+    }
+    return rects;
+  }
+
+  function setCombatLedgerParticipantScroll(offset, ledger = state.lastCombatLedger) {
+    if (!state.combatLedgerReview || !ledger) return 0;
+    const rects = combatLedgerReviewRects(ledger);
+    const clamped = clamp(Number(offset) || 0, 0, rects.maxParticipantScroll || 0);
+    state.combatLedgerReview.participantScrollOffset = clamped;
+    return clamped;
   }
 
   function drawExpandedCombatLedger(ledger) {
@@ -18424,9 +19285,19 @@
     ctx.font = "900 10px Inter, sans-serif";
     ctx.fillText(ledgerText("Table", "Units"), rects.participantsPanel.x + 12, rects.participantsPanel.y + 20);
     drawCombatLedgerParticipantStats(ledger, rects);
+    const viewport = rects.participantsViewport || {
+      x: rects.participantsPanel.x + 6,
+      y: rects.participantsPanel.y + 42,
+      w: rects.participantsPanel.w - 12,
+      h: rects.participantsPanel.h - 48,
+    };
+    ctx.save();
+    roundedRect(viewport.x, viewport.y, viewport.w, viewport.h, 5);
+    ctx.clip();
     rects.units.forEach(({ unit, rect }) => {
+      if (rect.y + rect.h <= viewport.y || rect.y >= viewport.y + viewport.h) return;
       const active = state.combatLedgerReview.unitUid === unit.uid;
-      roundedRect(rect.x, rect.y, rect.w, rect.h, 5);
+      roundedRect(rect.x, rect.y, rect.w, rect.h, Math.min(5, Math.floor(rect.h / 2)));
       ctx.fillStyle = active
         ? themeColor("panelActive", realityBroken() ? "rgba(19, 45, 31, 0.92)" : "#e7ffd9")
         : themeColor("panelSoft", realityBroken() ? "rgba(7, 18, 20, 0.78)" : "rgba(255, 253, 232, 0.58)");
@@ -18436,15 +19307,49 @@
       ctx.stroke();
       ctx.lineWidth = 1;
       const iconId = unit.uid === "all" ? "info_time" : unit.side === "enemy" ? "info_damage" : "info_shield";
-      drawUiAtlasIcon(iconId, rect.x + 9, rect.y + rect.h / 2, 10, { tooltip: null });
+      const iconSize = Math.max(7, Math.min(10, rect.h - 3));
+      const fontSize = Math.max(7, Math.min(9, rect.h - 4));
+      const font = `900 ${fontSize}px Inter, sans-serif`;
+      ctx.save();
+      roundedRect(rect.x + 1, rect.y + 1, Math.max(1, rect.w - 2), Math.max(1, rect.h - 2), Math.min(4, Math.floor(rect.h / 2)));
+      ctx.clip();
+      drawUiAtlasIcon(iconId, rect.x + iconSize / 2 + 4, rect.y + rect.h / 2, iconSize, { tooltip: null });
       ctx.fillStyle = unit.side === "enemy" ? themeColor("danger", "#9b3028") : themeColor("primary", "#16392d");
-      ctx.font = "900 9px Inter, sans-serif";
-      fitText(unit.uid === "all" ? ledgerText("All fighters", "All units") : `${unit.side === "enemy" ? "Enemy" : "Ally"} ${unit.short || unit.name}`, rect.x + 18, rect.y + 9.5, rect.w - 24, "900 9px Inter, sans-serif", ctx.fillStyle);
-      registerTooltip(rect.x, rect.y, rect.w, rect.h, {
-        title: unit.uid === "all" ? ledgerText("All fighters", "All units") : unit.name,
-        body: unit.uid === "all" ? ledgerText("Show every recorded fight interaction.", "Show every recorded combat interaction.") : ledgerText("Show moments this fighter caused or received.", "Show events this unit caused or received."),
-      });
+      ctx.font = font;
+      ctx.textBaseline = "middle";
+      fitText(
+        unit.uid === "all" ? ledgerText("All fighters", "All units") : `${unit.side === "enemy" ? "Enemy" : "Ally"} ${unit.short || unit.name}`,
+        rect.x + iconSize + 8,
+        rect.y + rect.h / 2 + 0.5,
+        Math.max(12, rect.w - iconSize - 12),
+        font,
+        ctx.fillStyle,
+      );
+      ctx.textBaseline = "alphabetic";
+      ctx.restore();
+      const clippedTop = Math.max(viewport.y, rect.y);
+      const clippedBottom = Math.min(viewport.y + viewport.h, rect.y + rect.h);
+      if (clippedBottom > clippedTop) {
+        registerTooltip(rect.x, clippedTop, rect.w, clippedBottom - clippedTop, {
+          title: unit.uid === "all" ? ledgerText("All fighters", "All units") : unit.name,
+          body: unit.uid === "all" ? ledgerText("Show every recorded fight interaction.", "Show every recorded combat interaction.") : ledgerText("Show moments this fighter caused or received.", "Show events this unit caused or received."),
+        });
+      }
     });
+    if (rects.participantScrollbar && rects.maxParticipantScroll > 0) {
+      const sb = rects.participantScrollbar;
+      roundedRect(sb.x, sb.y, sb.w, sb.h, 4);
+      ctx.fillStyle = realityBroken() ? "rgba(70, 255, 99, 0.12)" : "rgba(22, 57, 45, 0.12)";
+      ctx.fill();
+      const totalContentH = sb.h + rects.maxParticipantScroll;
+      const thumbH = Math.max(18, Math.round((sb.h / totalContentH) * sb.h));
+      const scrollRatio = rects.participantScrollOffset / Math.max(1, rects.maxParticipantScroll);
+      const thumbY = sb.y + Math.round((sb.h - thumbH) * scrollRatio);
+      roundedRect(sb.x + 1, thumbY, sb.w - 2, thumbH, 3);
+      ctx.fillStyle = realityBroken() ? "rgba(70, 255, 99, 0.58)" : "rgba(74, 158, 104, 0.65)";
+      ctx.fill();
+    }
+    ctx.restore();
 
     rects.filters.forEach(({ filter, rect }) => {
       const disabled = filter.id !== "all" && !combatLedgerDirectionalFiltersEnabled();
@@ -18706,6 +19611,10 @@
         ctx.stroke();
         ctx.lineWidth = 1;
       }
+      registerTooltip(rowRect.x, rowRect.y, rowRect.w, rowRect.h, {
+        title: `${event.t.toFixed(2)}s`,
+        body: `${event.text || combatLedgerEventRowLabel(ledger, event)} ${ledgerText("Click to jump the replay to this moment.", "Click to jump the replay tick to this event.")}`,
+      });
       drawUiAtlasIcon(combatLedgerEventIconId(event), rect.x + 15, y - 4, 14, {
         tooltip: {
           title: event.type === "battleStart" ? ledgerText("Pressure start", "Wave start") : event.type === "ko" ? ledgerText("Fall", "Knockout") : event.type === "control" ? "Control" : event.type === "support" ? ledgerText("Help", "Repair") : ledgerText("Hit", "Damage"),
@@ -18716,10 +19625,6 @@
       ctx.font = "900 9px Inter, sans-serif";
       ctx.fillText(`${event.t.toFixed(2)}s`, rect.x + 28, y);
       fitText(combatLedgerEventRowLabel(ledger, event), rect.x + 70, y, rect.w - 112, "900 10px Inter, sans-serif", themeColor("primary", "#16392d"));
-      registerTooltip(rowRect.x, rowRect.y, rowRect.w, rowRect.h, {
-        title: `${event.t.toFixed(2)}s`,
-        body: `${event.text || combatLedgerEventRowLabel(ledger, event)} ${ledgerText("Click to jump the replay to this moment.", "Click to jump the replay tick to this event.")}`,
-      });
     });
     drawCombatLedgerEventDetail(ledger, rows.layout.detail);
   }
@@ -18748,6 +19653,7 @@
   }
 
   function drawRewardChoice(reward, button, index) {
+    if (!reward || !button) return;
     const horror = realityBroken();
     const pulse = 0.5 + 0.5 * Math.sin((state.lastTime || 0) / 260 + index * 0.7);
     roundedRect(button.x, button.y, button.w, button.h, 8);
@@ -19123,6 +20029,7 @@
     window.FoodAnimalsCanvasText.fitComplete(ctx, text, x, y, maxWidth, font, color, {
       minPx,
       measureText: (candidate, candidateFont) => measureTextWidth(candidate, candidateFont),
+      fitText: (value, fx, fy, fw, fFont, fColor, align) => fitText(value, fx, fy, fw, fFont, fColor, align),
     });
   }
 
@@ -19702,7 +20609,7 @@
       horror: postGiraffeTransition?.mode === "horror",
     });
     if (!(image && image.complete && image.naturalWidth > 0)) return;
-    const radius = 28 + unit.tier * 4;
+    const radius = 28 + Math.min(4, unit.tier) * 4;
     const visualRadius = radius * (unit.battleSpriteScale || 1);
     const horrorStill = postGiraffeTransition?.mode === "cozy" ? false : realityBroken();
     const presentationScale = horrorStill
@@ -20016,7 +20923,7 @@
     };
     root.querySelectorAll("[data-mobile-story-action]").forEach((button) => {
       button.addEventListener("click", () => {
-        if (!state.activeStory) return;
+        if (!state.activeStory || renderRecovery.paused || Boolean(state.finalTabsStoryTransition) || hasBattleBlockingTransition()) return;
         armGameSfx();
         armGameMusic();
         applyStoryHit({ area: "story", action: button.dataset.mobileStoryAction });
@@ -20047,7 +20954,8 @@
     if (!mobileStoryUi) return;
     const story = state.activeStory;
     const beat = currentStoryBeat();
-    const active = Boolean(mobileStoryMedia.matches && story && beat);
+    const blockedByOverlay = Boolean(renderRecovery.paused || state.finalTabsStoryTransition || hasBattleBlockingTransition());
+    const active = Boolean(mobileStoryMedia.matches && story && beat && !blockedByOverlay);
     setStoryProperty(mobileStoryUi.root, "hidden", !active);
     if (!active) {
       if (document.body.dataset.mobileStory !== undefined) delete document.body.dataset.mobileStory;
@@ -20062,6 +20970,7 @@
     const horror = storyUsesHorrorTabs(story);
     const total = Math.max(1, story.beats?.length || 1);
     const index = Math.max(0, Math.min(story.index || 0, total - 1));
+    const beatKey = `${story.id || ""}:${index}`;
 
     setStoryProperty(document.body.dataset, "mobileStory", "true");
     setStoryProperty(mobileStoryUi.root.dataset, "theme", horror ? "horror" : "cozy");
@@ -20073,6 +20982,10 @@
     setStoryProperty(mobileStoryUi.progress, "textContent", `${index + 1} / ${total}`);
     setStoryProperty(mobileStoryUi.speaker, "textContent", speaker);
     setStoryProperty(mobileStoryUi.text, "textContent", beat.text || "");
+    if (mobileStoryUi.lastBeatKey !== beatKey) {
+      mobileStoryUi.lastBeatKey = beatKey;
+      mobileStoryUi.text.scrollTop = 0;
+    }
     setStoryProperty(mobileStoryUi.skipConfirm, "hidden", !story.skipConfirm);
     setStoryProperty(mobileStoryUi.back, "disabled", !storyCanGoBack());
     setStoryProperty(mobileStoryUi.skip, "textContent", story.skipConfirm ? "Confirm Skip" : "Skip");
@@ -20091,7 +21004,8 @@
   function currentStoryBackgroundSrc(story = state.activeStory) {
     if (!story) return null;
     const index = Math.max(0, story.index || 0);
-    const range = (story.backgroundRanges || []).find((entry) => {
+    const ranges = Array.isArray(story.backgroundRanges) ? story.backgroundRanges : [];
+    const range = ranges.find((entry) => {
       if (!entry?.backgroundSrc) return false;
       const from = Number.isFinite(entry.from) ? entry.from : 0;
       const to = Number.isFinite(entry.to) ? entry.to : from;
@@ -20100,11 +21014,12 @@
     return range?.backgroundSrc || story.backgroundSrc || null;
   }
 
-  function drawStoryConversationBackground(story, horror = false) {
+  function drawStoryConversationBackground(story, horror = false, alpha = 1) {
     const src = currentStoryBackgroundSrc(story);
     if (!src) return;
     const image = getBackgroundImage(src);
     ctx.save();
+    ctx.globalAlpha *= clamp01(alpha);
     if (image && image.complete && image.naturalWidth > 0) {
       ctx.imageSmoothingEnabled = false;
       const scale = Math.max(W / image.naturalWidth, H / image.naturalHeight);
@@ -20155,11 +21070,11 @@
     const tabsSpeaker = storySpeakerIsTabs(speakerLabel);
     const playerSpeaker = speakerKey === "you";
     const hostile = beat.speaker === "T.A.B.S." || beat.tone === "malignant" || beat.tone === "glitch";
-    const horror = realityBroken();
+    const horror = storyUsesHorrorTabs(story);
     const tabsPortraitSrc = storySpeakerPortraitSrc("Tabs", story);
     const beatMotion = storyBeatTransitionVisual(story);
     const transitionAlpha = storyTransitionAlpha(story);
-    drawStoryConversationBackground(story, storyUsesHorrorTabs(story));
+    drawStoryConversationBackground(story, horror, transitionAlpha);
     window.FoodAnimalsStoryCanvas.drawOverlay({
       ctx,
       story,
@@ -20883,6 +21798,7 @@
 
   function canvasPoint(event) {
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return { x: 0, y: 0 };
     return {
       x: ((event.clientX - rect.left) / rect.width) * W,
       y: ((event.clientY - rect.top) / rect.height) * H,
@@ -20920,7 +21836,7 @@
       if (options.touch) return { area: "level10RevealCutscene", action: "advance" };
       return { area: "level10RevealCutscene", action: "panel" };
     }
-    if (state.mergeCutscene) return null;
+    if (mergeCutsceneBlocksInput()) return null;
     if (state.rebootTransition || state.menuRebootTransition || state.finalVictoryTransition || state.shopReturnStaticTransition || state.phaseTransition) return null;
     if (state.phase === "victoryCutscene") {
       if (victoryCutsceneStage() === "ideal" && pointInRect(pos.x, pos.y, touchRect(VICTORY_REBOOT_BUTTON))) {
@@ -21009,6 +21925,7 @@
   }
 
   function hitTestCombatLedgerDetailsButton(pos) {
+    if (!state.lastCombatLedger || state.lastCombatLedger.compacted) return null;
     const rect = combatLedgerDetailsButtonRect();
     if (!pointInRect(pos.x, pos.y, rect)) return null;
     return { area: "combatLedger", action: "openDetails" };
@@ -21041,8 +21958,17 @@
         if (pointInRect(pos.x, pos.y, row.rect)) return { area: "combatLedger", action: "selectEvent", event: row.event };
       }
     }
-    for (const entry of rects.units) {
-      if (pointInRect(pos.x, pos.y, entry.rect)) return { area: "combatLedger", action: "selectUnit", uid: entry.unit.uid };
+    const participantsViewport = rects.participantsViewport || rects.participantsPanel;
+    if (rects.participantScrollbar && rects.maxParticipantScroll > 0) {
+      const sb = rects.participantScrollbar;
+      if (pointInRect(pos.x, pos.y, { x: sb.x - 4, y: sb.y, w: sb.w + 8, h: sb.h })) {
+        return { area: "combatLedger", action: "participantScrollbar" };
+      }
+    }
+    if (pointInRect(pos.x, pos.y, participantsViewport)) {
+      for (const entry of rects.units) {
+        if (pointInRect(pos.x, pos.y, entry.rect)) return { area: "combatLedger", action: "selectUnit", uid: entry.unit.uid };
+      }
     }
     for (const entry of rects.filters) {
       if (entry.filter.id !== "all" && !combatLedgerDirectionalFiltersEnabled()) continue;
@@ -21109,14 +22035,40 @@
     }
   }
 
+  let ledgerParticipantScrollDrag = null;
+
+  function hasTrackedCanvasDrag() {
+    return Boolean(state.drag || teamIntelView.drag || ledgerParticipantScrollDrag || state.optionsMenu.dragSlider || state.codexPreview?.dragging);
+  }
+
+  function beginTrackedCanvasPointer(pointerId) {
+    activeCanvasPointerId = pointerId;
+    try {
+      canvas.setPointerCapture?.(pointerId);
+    } catch {
+      // Synthetic pointer events in tests may not be capturable.
+    }
+  }
+
+  function releaseTrackedCanvasPointer(pointerId = activeCanvasPointerId) {
+    if (pointerId != null) {
+      try {
+        if (canvas.hasPointerCapture?.(pointerId)) canvas.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore release failures when capture is already lost.
+      }
+    }
+    activeCanvasPointerId = null;
+  }
+
   function onPointerDown(event) {
     if (renderRecovery.paused) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     if (activeCanvasPointerId !== null) return;
-    activeCanvasPointerId = event.pointerId;
     const pos = canvasPoint(event);
     state.pointer = pos;
     const hit = hitTest(pos, { touch: event.pointerType === "touch" });
-    if (state.mergeCutscene) {
+    if (mergeCutsceneBlocksInput()) {
       state.selected = null;
       state.drag = null;
       event.preventDefault();
@@ -21124,6 +22076,7 @@
     }
     if (state.optionsMenu.open) {
       applyOptionsMenuHit(hit);
+      if (state.optionsMenu.dragSlider) beginTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
@@ -21157,7 +22110,7 @@
       }
       teamIntelView.drag = { y: pos.y, offset: teamIntelView.offset, scrollbar: onTrack };
       state.hover = null;
-      canvas.setPointerCapture?.(event.pointerId);
+      beginTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
@@ -21182,6 +22135,54 @@
       return;
     }
     if (hit.area === "combatLedger") {
+      if (hit.action === "participantScrollbar" && state.lastCombatLedger && state.combatLedgerReview?.open) {
+        const rects = combatLedgerReviewRects(state.lastCombatLedger);
+        const track = rects.participantScrollbar;
+        const thumb = rects.participantScrollThumb;
+        if (track && thumb && rects.maxParticipantScroll > 0) {
+          if (pos.y < thumb.y || pos.y > thumb.y + thumb.h) {
+            const pct = clamp01((pos.y - track.y - thumb.h / 2) / Math.max(1, track.h - thumb.h));
+            setCombatLedgerParticipantScroll(pct * rects.maxParticipantScroll, state.lastCombatLedger);
+          }
+          ledgerParticipantScrollDrag = {
+            y: pos.y,
+            offset: state.combatLedgerReview.participantScrollOffset || 0,
+            scrollbar: true,
+            track,
+            thumb,
+            maxScroll: rects.maxParticipantScroll,
+            moved: true,
+          };
+          state.hover = null;
+          beginTrackedCanvasPointer(event.pointerId);
+          event.preventDefault();
+          return;
+        }
+      }
+      if (
+        event.pointerType === "touch" &&
+        state.lastCombatLedger &&
+        state.combatLedgerReview?.open &&
+        (hit.action === "selectUnit" || hit.action === "panel")
+      ) {
+        const rects = combatLedgerReviewRects(state.lastCombatLedger);
+        if (rects.maxParticipantScroll > 0 && pointInRect(pos.x, pos.y, rects.participantsViewport)) {
+          ledgerParticipantScrollDrag = {
+            y: pos.y,
+            offset: rects.participantScrollOffset || 0,
+            scrollbar: false,
+            track: rects.participantScrollbar,
+            thumb: rects.participantScrollThumb,
+            maxScroll: rects.maxParticipantScroll,
+            moved: false,
+            pendingHit: hit.action === "selectUnit" ? hit : null,
+          };
+          state.hover = null;
+          beginTrackedCanvasPointer(event.pointerId);
+          event.preventDefault();
+          return;
+        }
+      }
       applyCombatLedgerReviewHit(hit);
       playCombatLedgerReviewActionSfx(hit.action);
       state.selected = null;
@@ -21283,20 +22284,20 @@
     }
     if (hit.area === "equipment") {
       startEquipmentDrag(pos);
-      if (state.drag) canvas.setPointerCapture?.(event.pointerId);
+      if (state.drag) beginTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
     if (hit.area === "shop") {
       startShopDrag(hit.index, pos);
-      if (state.drag) canvas.setPointerCapture?.(event.pointerId);
+      if (state.drag) beginTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
     if (hit.area === "bench" || hit.area === "itemBench" || hit.area === "board" || hit.area === "drinks") {
       if (state[hit.area][hit.index]) {
         startUnitDrag(hit.area, hit.index, pos);
-        if (state.drag) canvas.setPointerCapture?.(event.pointerId);
+        if (state.drag) beginTrackedCanvasPointer(event.pointerId);
         event.preventDefault();
       } else {
         selectFrom(hit.area, hit.index);
@@ -21305,11 +22306,16 @@
   }
 
   function onPointerMove(event) {
+    if (renderRecovery.paused) return;
     if (activeCanvasPointerId !== null && activeCanvasPointerId !== event.pointerId) return;
     const pos = canvasPoint(event);
     state.pointer = pos;
     if (teamIntelView.drag) {
-      if (!teamIntelInteractive()) { teamIntelView.drag = null; return; }
+      if (!teamIntelInteractive()) {
+        teamIntelView.drag = null;
+        releaseTrackedCanvasPointer(event.pointerId);
+        return;
+      }
       const drag = teamIntelView.drag;
       const scale = drag.scrollbar ? teamIntelView.maxScroll / Math.max(1, teamIntelView.track.h - teamIntelView.thumb.h) : -1;
       scrollTeamIntel(drag.offset + (pos.y - drag.y) * scale);
@@ -21318,7 +22324,27 @@
       event.preventDefault();
       return;
     }
-    if (state.mergeCutscene) {
+    if (ledgerParticipantScrollDrag) {
+      if (!(state.phase === "result" && state.lastCombatLedger && state.combatLedgerReview?.open)) {
+        ledgerParticipantScrollDrag = null;
+        releaseTrackedCanvasPointer(event.pointerId);
+        return;
+      }
+      const drag = ledgerParticipantScrollDrag;
+      const deltaY = pos.y - drag.y;
+      if (Math.abs(deltaY) > 6) drag.moved = true;
+      if (drag.scrollbar || drag.moved) {
+        const scale = drag.scrollbar
+          ? drag.maxScroll / Math.max(1, (drag.track?.h || 1) - (drag.thumb?.h || 0))
+          : -1;
+        setCombatLedgerParticipantScroll(drag.offset + deltaY * scale, state.lastCombatLedger);
+      }
+      state.pointer = null;
+      state.hover = null;
+      event.preventDefault();
+      return;
+    }
+    if (mergeCutsceneBlocksInput()) {
       state.hover = null;
       event.preventDefault();
       return;
@@ -21350,53 +22376,68 @@
 
   function onPointerUp(event) {
     if (activeCanvasPointerId !== event.pointerId) return;
-    activeCanvasPointerId = null;
     if (teamIntelView.drag) {
       teamIntelView.drag = null;
-      canvas.releasePointerCapture?.(event.pointerId);
+      releaseTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
-    if (state.mergeCutscene) {
+    if (ledgerParticipantScrollDrag) {
+      const drag = ledgerParticipantScrollDrag;
+      ledgerParticipantScrollDrag = null;
+      if (!drag.moved && drag.pendingHit && state.phase === "result" && state.lastCombatLedger && state.combatLedgerReview?.open) {
+        applyCombatLedgerReviewHit(drag.pendingHit);
+        playCombatLedgerReviewActionSfx(drag.pendingHit.action);
+      }
+      releaseTrackedCanvasPointer(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    if (mergeCutsceneBlocksInput()) {
       state.drag = null;
       state.hover = null;
+      releaseTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
     if (state.optionsMenu.open) {
       state.optionsMenu.dragSlider = null;
+      releaseTrackedCanvasPointer(event.pointerId);
       event.preventDefault();
       return;
     }
-    if (!state.drag) return;
+    if (!state.drag) {
+      state.optionsMenu.dragSlider = null;
+      releaseTrackedCanvasPointer(event.pointerId);
+      return;
+    }
     const pos = canvasPoint(event);
     state.pointer = pos;
     const hit = hitTest(pos);
     finishDrag(hit);
     state.hover = hit && hit.area !== "button" ? hit : null;
-    canvas.releasePointerCapture?.(event.pointerId);
+    releaseTrackedCanvasPointer(event.pointerId);
     event.preventDefault();
   }
 
-  function cancelActivePointerInteraction(event) {
+  function cancelActivePointerInteraction(event = null, options = {}) {
     const hadIntelDrag = Boolean(teamIntelView.drag);
     teamIntelView.drag = null;
+    const hadLedgerScrollDrag = Boolean(ledgerParticipantScrollDrag);
+    ledgerParticipantScrollDrag = null;
     const hadDrag = Boolean(state.drag);
     const hadSliderDrag = Boolean(state.optionsMenu.dragSlider);
     const hadCodexDrag = Boolean(state.codexPreview?.dragging);
     state.drag = null;
     state.optionsMenu.dragSlider = null;
     if (state.codexPreview) state.codexPreview.dragging = false;
-    if (hadDrag) state.message = "Cancelled";
-    if (event?.pointerId != null && canvas.hasPointerCapture?.(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
-    }
-    return hadDrag || hadSliderDrag || hadCodexDrag || hadIntelDrag;
+    if (hadDrag && !options.silent) state.message = "Cancelled";
+    releaseTrackedCanvasPointer(event?.pointerId ?? activeCanvasPointerId);
+    return hadDrag || hadSliderDrag || hadCodexDrag || hadIntelDrag || hadLedgerScrollDrag;
   }
 
   function onPointerCancel(event) {
     if (activeCanvasPointerId !== event.pointerId) return;
-    activeCanvasPointerId = null;
     state.pointer = null;
     state.hover = null;
     cancelActivePointerInteraction(event);
@@ -21404,29 +22445,33 @@
 
   function onPointerLeave(event) {
     if (activeCanvasPointerId !== null && activeCanvasPointerId !== event.pointerId) return;
-    activeCanvasPointerId = null;
+    if (activeCanvasPointerId !== null && canvas.hasPointerCapture?.(event.pointerId)) return;
     state.pointer = null;
     state.hover = null;
-    cancelActivePointerInteraction(event);
+    if (activeCanvasPointerId === event.pointerId) cancelActivePointerInteraction(event);
   }
 
   function onLostPointerCapture(event) {
     if (activeCanvasPointerId !== event.pointerId) return;
-    activeCanvasPointerId = null;
-    if (!state.drag && !state.optionsMenu.dragSlider && !state.codexPreview?.dragging && !teamIntelView.drag) return;
+    if (!hasTrackedCanvasDrag()) {
+      releaseTrackedCanvasPointer(event.pointerId);
+      return;
+    }
     state.pointer = null;
     state.hover = null;
     cancelActivePointerInteraction(event);
   }
 
   function onWheel(event) {
+    if (renderRecovery.paused) return;
     if (teamIntelInteractive() && teamIntelView.viewport && pointInRect(canvasPoint(event).x, canvasPoint(event).y, INFO_PANEL)) {
+      if (!event.deltaY) return;
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? teamIntelView.viewport.h : 1;
       scrollTeamIntel(teamIntelView.offset + event.deltaY * scale);
       event.preventDefault();
       return;
     }
-    if (state.mergeCutscene) {
+    if (mergeCutsceneBlocksInput()) {
       event.preventDefault();
       return;
     }
@@ -21442,9 +22487,23 @@
       event.preventDefault();
       return;
     }
+    if (hasBattleBlockingTransition() || state.phaseTransition || modalTransitionClosing("ledger") || state.level10RevealCutscene) return;
     if (!(state.phase === "result" && state.lastCombatLedger && state.combatLedgerReview?.open)) return;
+    if (!event.deltaY) return;
     const pos = canvasPoint(event);
     const rects = combatLedgerReviewRects(state.lastCombatLedger);
+    if (pointInRect(pos.x, pos.y, rects.participantsPanel) && rects.maxParticipantScroll > 0) {
+      const step = (rects.participantRowStep || 14) * 2;
+      const nextOffset = clamp(
+        (rects.participantScrollOffset || 0) + (event.deltaY > 0 ? step : -step),
+        0,
+        rects.maxParticipantScroll,
+      );
+      state.combatLedgerReview.participantScrollOffset = nextOffset;
+      playThrottledGameSfx("ledger-scroll", "ledger-tick", { volume: 0.22, rate: event.deltaY < 0 ? 1.06 : 0.94 }, 0.12);
+      event.preventDefault();
+      return;
+    }
     if (!pointInRect(pos.x, pos.y, rects.log)) return;
     scrollCombatLedgerLog(event.deltaY < 0 ? 3 : -3);
     playThrottledGameSfx("ledger-scroll", "ledger-tick", { volume: 0.22, rate: event.deltaY < 0 ? 1.06 : 0.94 }, 0.12);
@@ -21571,7 +22630,7 @@
         return;
       }
       if (hit.area === "equipment") {
-        buyShopItemToEquipment(drag.index);
+        buyShopItemToEquipment(drag.index, drag);
         return;
       }
       buyShopToSlot(drag.index, hit.area, hit.index);
@@ -21600,11 +22659,11 @@
       return;
     }
     if (drag.area === "equipment" && (hit.area === "bench" || hit.area === "board") && isUnit(state[hit.area]?.[hit.index])) {
-      moveEquippedItemToAnimal(hit.area, hit.index);
+      moveEquippedItemToAnimal(hit.area, hit.index, drag);
       return;
     }
     if (drag.area === "equipment" && isItemStorageArea(hit.area)) {
-      moveEquippedItemToStorage(hit.area, hit.index);
+      moveEquippedItemToStorage(hit.area, hit.index, drag);
       return;
     }
     if (isTopping(drag.unit) && isUnit(state[hit.area]?.[hit.index])) {
@@ -21618,8 +22677,26 @@
     moveUnitToOpenSlot(drag.area, drag.index, hit.area, hit.index);
   }
 
+  function horrorHotkeyAllowed() {
+    if (hasExplicitHarnessRoute() || state.realityBroken || state.realityOverride !== null) return true;
+    try {
+      return (
+        window.localStorage.getItem(HORROR_REVEALED_STORAGE_KEY) === "1" ||
+        window.localStorage.getItem(HORROR_MENU_UNLOCK_STORAGE_KEY) === "1" ||
+        window.localStorage.getItem(GAME_COMPLETED_STORAGE_KEY) === "1"
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function onKeyDown(event) {
     if (renderRecovery.paused) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (modalTransitionClosing("options")) {
+      event.preventDefault();
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key === "f") {
       const fullscreenTarget = document.getElementById("game-shell") || canvas.parentElement;
@@ -21630,7 +22707,7 @@
       event.preventDefault();
       return;
     }
-    if (state.mergeCutscene) {
+    if (mergeCutsceneBlocksInput()) {
       event.preventDefault();
       return;
     }
@@ -21685,6 +22762,7 @@
         applyStoryHit({ area: "story", action: "skip" });
         event.preventDefault();
       } else if (event.key === "Enter" || event.key === " ") {
+        if (mobileStoryUi?.root && !mobileStoryUi.root.hidden && event.target?.closest?.("button, a, input, select, textarea")) return;
         applyStoryHit({ area: "story", action: "advance" });
         event.preventDefault();
       }
@@ -21709,6 +22787,11 @@
       return;
     }
     if (event.key === "Escape") {
+      if (hasTrackedCanvasDrag()) {
+        cancelActivePointerInteraction();
+        event.preventDefault();
+        return;
+      }
       if (state.codexOpen) {
         closeCodexOverlay();
         event.preventDefault();
@@ -21724,6 +22807,10 @@
         return;
       }
       state.selected = null;
+    }
+    if (hasTrackedCanvasDrag()) {
+      event.preventDefault();
+      return;
     }
     if (state.codexOpen) {
       event.preventDefault();
@@ -21769,7 +22856,7 @@
       event.preventDefault();
       return;
     }
-    if (key === "h") {
+    if (key === "h" && horrorHotkeyAllowed()) {
       cycleRealityThemeOverride();
     }
   }
@@ -21785,6 +22872,7 @@
       state.finalTabsStoryTransition ||
       state.postGiraffeHorrorTransition ||
       state.mergeCutscene ||
+      (mergeCutscenePending() && !mergeCutscenePlaybackBlocked()) ||
       state.level10RevealCutscene ||
       state.activeStory?.transition ||
       state.activeStory?.beatTransition ||
@@ -21829,7 +22917,8 @@
     frameRequestPending = false;
     const wasContinuous = shouldRenderContinuously();
     const maxDt = wasContinuous ? 0.05 : IDLE_UPDATE_INTERVAL_MS / 1000;
-    const dt = Math.min(maxDt, ((now || 0) - state.lastTime) / 1000 || 1 / 60);
+    const rawDt = now != null && state.lastTime ? (now - state.lastTime) / 1000 : 1 / 60;
+    const dt = Math.max(0, Math.min(maxDt, Number.isFinite(rawDt) ? rawDt : 1 / 60));
     state.lastTime = now || 0;
     update(dt);
     const isContinuous = shouldRenderContinuously();
@@ -21847,7 +22936,11 @@
     const rarityOdds = shopRarityOdds();
     const enemyPreview = state.phase === "prep" ? ensureEnemyPreview() : state.enemyPreview?.units || [];
     const shownBattle = visibleBattle();
-    const enemyDrinks = shownBattle ? shownBattle.enemyDrinks || [] : enemyPreviewDrinks();
+    const enemyDrinks = shownBattle
+      ? shownBattle.enemyDrinks || []
+      : state.phase === "prep"
+        ? enemyPreviewDrinks()
+        : state.enemyPreview?.drinks || Array(drinkSlots.length).fill(null);
     const moldState = shownBattle ? moldStateText(shownBattle) : null;
     const battle = shownBattle
       ? {
@@ -22336,7 +23429,7 @@
         selectedItemTier: state.codexSelectedItemTier,
         selectedItem: state.codexTab === "toppings" || state.codexTab === "drinks"
           ? currentCodexEntry()
-            ? itemText(makeItem(currentCodexEntry().id, codexSelectedItemTier()))
+            ? itemText(codexItemFor(currentCodexEntry().id, codexSelectedItemTier()))
             : null
           : null,
       },
@@ -23428,6 +24521,7 @@
     requestDraw();
   });
   canvas.addEventListener("pointermove", (event) => {
+    if (renderRecovery.paused) return;
     onPointerMove(event);
     requestDraw();
   });
@@ -23457,6 +24551,13 @@
     onKeyDown(event);
     requestDraw();
   });
+  window.addEventListener("blur", () => {
+    if (activeCanvasPointerId === null && !hasTrackedCanvasDrag()) return;
+    state.pointer = null;
+    state.hover = null;
+    cancelActivePointerInteraction();
+    requestDraw();
+  });
   document.addEventListener("visibilitychange", pauseGameMusicForHiddenTab);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) saveCurrentRunSilently();
@@ -23464,14 +24565,14 @@
   window.addEventListener("pagehide", saveCurrentRunSilently);
 
   refreshShop(true);
-  const explicitRouteRequested = Boolean(routeParam("screen") || routeParam("scene") || window.FoodAnimalsRouteHarness.smokeScenario());
+  const explicitRouteRequested = hasExplicitHarnessRoute();
   const restoredSavedRun = explicitRouteRequested ? false : restoreSavedRunIfRequested();
   if (!restoredSavedRun) {
     applySmokeScenario();
     applyInitialRouteScreen();
   }
   scheduleIdleWarmup(warmBattleDeployAssets);
-  if (!state.endingPending) ensureEnemyPreview();
+  if (!state.endingPending && state.phase === "prep") ensureEnemyPreview();
   markActiveRunRoute();
   drawFrame();
   wakeGameLoop();

@@ -47,11 +47,12 @@
   function listLayout(options = {}) {
     const baseList = options.list;
     const filterHeight = options.filterHeight || 0;
-    const listY = baseList.y + Math.max(84, filterHeight + 16);
+    const minFilterOffset = options.tabId === "toppings" ? 66 : 84;
+    const listY = baseList.y + Math.max(minFilterOffset, filterHeight + 14);
     const listH = Math.max(150, baseList.h - (listY - baseList.y));
     if (options.tabId === "toppings") {
       const cols = 3;
-      const rowH = 19;
+      const rowH = 17;
       return { ...baseList, y: listY, h: listH, rows: Math.max(8, Math.floor(listH / rowH)), cols, rowH, colW: baseList.w / cols };
     }
     if (options.tabId === "food") {
@@ -80,7 +81,7 @@
   }
 
   function tabRect(panel, index) {
-    return { x: panel.x + 292 + index * 98, y: panel.y + 24, w: 88, h: 28 };
+    return { x: panel.x + 292 + index * 120, y: panel.y + 24, w: 112, h: 28 };
   }
 
   function detailOrigin(list) {
@@ -103,7 +104,7 @@
 
   function previewRect(list) {
     const { x, y } = detailOrigin(list);
-    return { x: x + 15, y: y + 18, w: 116, h: 138 };
+    return { x: x + 15, y: y + 18, w: 116, h: 132 };
   }
 
   function detailPanelRect(panel, list) {

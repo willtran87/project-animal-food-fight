@@ -1,14 +1,28 @@
 self.onmessage = async (event) => {
   const { id, bitmap, tolerance = 22 } = event.data || {};
-  if (!id || !bitmap) return;
+  if (!id) return;
+  if (!bitmap) {
+    self.postMessage({ id, error: "Missing image bitmap" });
+    return;
+  }
 
   try {
-    const width = bitmap.width;
-    const height = bitmap.height;
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
+    let width = 0;
+    let height = 0;
+    let canvas = null;
+    let context = null;
+    try {
+      width = bitmap.width;
+      height = bitmap.height;
+      canvas = new OffscreenCanvas(width, height);
+      context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) {
+        throw new Error("Could not acquire offscreen 2d context");
+      }
+      context.drawImage(bitmap, 0, 0);
+    } finally {
+      bitmap.close?.();
+    }
 
     const imageData = context.getImageData(0, 0, width, height);
     const data = imageData.data;

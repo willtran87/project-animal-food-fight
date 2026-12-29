@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { extractFieldGuideAssetPaths } from "./runtime-asset-allowlist.mjs";
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(toolsDir, "..");
@@ -13,7 +14,7 @@ const scannedRoots = ["src", "styles", "local-test-pages", "docs", "assets"];
 const scannedFiles = ["README.md", "index.html", "package.json"];
 const scannedExtensions = new Set([".css", ".html", ".js", ".md", ".json"]);
 const assetPattern = /(?:^|["'(`=\s])((?:\.\.\/)?assets\/[^"'`)<>\s]+)(?=["'`)\s]|$)/g;
-const htmlRefPattern = /\b(?:href|src)=["']([^"']+)["']/gi;
+const htmlRefPattern = /\b(?:href|src|data-src)=["']([^"']+)["']/gi;
 
 function walk(dir) {
   const absDir = path.join(repoRoot, dir);
@@ -71,6 +72,10 @@ for (const sourceFile of files) {
   }
 }
 
+for (const fieldGuideAsset of extractFieldGuideAssetPaths(repoRoot).all) {
+  addReference(references, "src/start-menu.js", 1, fieldGuideAsset);
+}
+
 const trackedAssets = execFileSync("git", ["ls-files", "assets"], { cwd: repoRoot, encoding: "utf8" })
   .split(/\r?\n/)
   .filter(Boolean)
@@ -85,12 +90,13 @@ for (const file of unused) {
 
 function versionParts(file) {
   const parsed = path.parse(file.replaceAll("\\", "/"));
-  const match = parsed.name.match(/^(.*)-v(\d+)$/);
+  const match = parsed.name.match(/^(.*)-v(\d+)(?:-(.+))?$/);
   if (!match) return null;
   return {
     dir: parsed.dir,
     base: match[1],
     version: Number(match[2]),
+    suffix: match[3] || "",
     ext: parsed.ext,
   };
 }
@@ -99,7 +105,7 @@ const highestVersionBySeries = new Map();
 for (const file of trackedAssets) {
   const parts = versionParts(file);
   if (!parts) continue;
-  const key = `${parts.dir}/${parts.base}${parts.ext}`;
+  const key = `${parts.dir}/${parts.base}|${parts.suffix}${parts.ext}`;
   highestVersionBySeries.set(key, Math.max(highestVersionBySeries.get(key) || 0, parts.version));
 }
 
@@ -123,7 +129,7 @@ function triageFor(file) {
   const normalized = file.replaceAll("\\", "/");
   const parts = versionParts(normalized);
   if (parts) {
-    const key = `${parts.dir}/${parts.base}${parts.ext}`;
+    const key = `${parts.dir}/${parts.base}|${parts.suffix}${parts.ext}`;
     if ((highestVersionBySeries.get(key) || 0) > parts.version) return { category: "superseded-version", ...categoryInfo["superseded-version"] };
   }
   if (normalized.startsWith("assets/start-menu/field-guide/")) return { category: "field-guide-page", ...categoryInfo["field-guide-page"] };

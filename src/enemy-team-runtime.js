@@ -91,6 +91,37 @@
     return Math.max(0, Math.min(max, base + stochasticRound(bias, random) + jitter));
   }
 
+  function enemyEconomyTierWeight(tier, plan = {}) {
+    const storyRewardPressure = plan.storyRewardPressure || 0;
+    if (tier <= 1) return 1;
+    if (tier === 2) return 0.12 + (plan.targetExtraTier || 0) * 1.15 + storyRewardPressure * 0.45;
+    if (tier === 3) {
+      const chance = Math.max(0, plan.tier3Chance || 0);
+      if (chance <= 0) return 0;
+      return Math.max(0.015, chance * 4.2 + storyRewardPressure * 0.95);
+    }
+    const chance = Math.max(0, plan.tier4Chance || 0);
+    if (chance <= 0) return 0;
+    return Math.max(0.006, chance * 7 + storyRewardPressure * 0.7);
+  }
+
+  function reserveEnemySupportBudgets(remaining, plan = {}) {
+    const round = Math.max(1, plan?.round || 1);
+    const available = Math.max(0, remaining || 0);
+    if (round < 2 || available <= 0) {
+      return { upgradeBudget: available, drinkReserve: 0, toppingReserve: 0 };
+    }
+    const toppingShare = Math.min(0.28, 0.14 + (round - 2) * 0.015);
+    const drinkShare = round >= 3 ? Math.min(0.18, 0.08 + (round - 3) * 0.01) : 0;
+    const toppingReserve = Math.floor(available * toppingShare);
+    const drinkReserve = Math.floor(available * drinkShare);
+    return {
+      upgradeBudget: Math.max(0, available - toppingReserve - drinkReserve),
+      drinkReserve,
+      toppingReserve,
+    };
+  }
+
   function reservedColumnSlots(bossSlot, rows, cols, slotGrid) {
     const { col } = slotGrid(bossSlot);
     return new Set(Array.from({ length: rows }, (_, row) => row * cols + col));
@@ -163,10 +194,12 @@
     blendEnemyArchetypes,
     blendedEnemyBias,
     enemyArchetypeRarityBias,
+    enemyEconomyTierWeight,
     enemyPlanText,
     enemyRarityWeights,
     enemySupportCount,
     enemyTierForPlan,
+    reserveEnemySupportBudgets,
     reservedColumnSlots,
     stochasticRound,
     weightedChoice,

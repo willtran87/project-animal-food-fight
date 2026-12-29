@@ -8,8 +8,27 @@
     return 1 + bonus;
   }
 
-  function mergeItemIsConsumed(item) {
-    return Boolean(item?.mergeProgressBonus);
+  function mergeItemIsConsumed(refOrItem) {
+    if (!refOrItem) return false;
+    if (typeof refOrItem === "object" && "unit" in refOrItem && "area" in refOrItem) {
+      return refOrItem.area === "bench" && Boolean(refOrItem.unit?.item?.mergeProgressBonus);
+    }
+    return Boolean(refOrItem?.mergeProgressBonus);
+  }
+
+  function consumedMergeItemRefs(consumedRefs, options = {}) {
+    const incomingCount = Math.max(0, Math.floor(Number(options.incomingCount) || 0));
+    const phantom = Math.max(0, Math.floor(Number(options.phantom) || 0));
+    let needed = Math.max(0, 3 - (consumedRefs.length + incomingCount + phantom));
+    const consumed = new Set();
+    if (needed <= 0) return consumed;
+    for (let index = consumedRefs.length - 1; index >= 0 && needed > 0; index -= 1) {
+      const ref = consumedRefs[index];
+      if (!mergeItemIsConsumed(ref)) continue;
+      consumed.add(ref);
+      needed -= Math.max(1, Number(ref.unit?.item?.mergeProgressBonus) || 1);
+    }
+    return consumed;
   }
 
   function itemMatches(item, target, maxTier = 3) {
@@ -66,7 +85,8 @@
     if (!unitMatches(unit, target, maxTier)) return [];
     const matches = refs.filter((ref) => unitMatches(unit, ref.unit, maxTier));
     const actualProgressWithIncoming = matches.reduce((total, ref) => total + progressFor(ref), 1);
-    if (actualProgressWithIncoming + phantomCopyFn(unit.typeId, unit.tier, actualProgressWithIncoming) < 3) return [];
+    const phantomCopy = Math.max(0, Number(phantomCopyFn(unit.typeId, unit.tier, actualProgressWithIncoming)) || 0);
+    if (actualProgressWithIncoming + phantomCopy < 3) return [];
     const ordered = matches.sort((a, b) => {
       const aIsTarget = a.area === targetArea && a.index === targetIndex;
       const bIsTarget = b.area === targetArea && b.index === targetIndex;
@@ -77,12 +97,13 @@
     for (const ref of ordered) {
       consumed.push(ref);
       progress += progressFor(ref);
-      if (progress >= 3) break;
+      if (progress + phantomCopy >= 3) break;
     }
-    return progress >= 3 ? consumed : [];
+    return consumed.length > 0 && progress + phantomCopy >= 3 ? consumed : [];
   }
 
   window.FoodAnimalsMergeRuntime = {
+    consumedMergeItemRefs,
     itemMatches,
     itemRefsWithIncoming,
     itemTier,

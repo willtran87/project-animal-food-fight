@@ -1,6 +1,6 @@
 # Runtime Architecture
 
-Project Animal Food Fight is a static browser game with no framework runtime. HTML pages load `src/app-scripts.js`, which selects a generated entry bundle. `tools/build_runtime_bundles.mjs` concatenates the ordered classic scripts itself and only minifies the result with esbuild's `transform` API. Nothing is bundled and no imports are resolved, so each source file must stay a self-contained IIFE with no `import`/`export`; each helper publishes a small `window.FoodAnimals...` API for later scripts to consume.
+Project Animal Food Fight is a static browser game with no framework runtime. HTML pages load `src/app-scripts.js`, which selects a generated entry bundle. `tools/build_runtime_bundles.mjs` concatenates the ordered classic scripts itself, minifies the result with esbuild's `transform` API, and emits external v3 `.map` sourcemaps remapped to individual `../src/*.js` files. Nothing is bundled and no imports are resolved, so each source file must stay a self-contained IIFE with no `import`/`export`; each helper publishes a small `window.FoodAnimals...` API for later scripts to consume.
 
 The current shape is intentionally split between lightweight entry screens and one large game orchestrator:
 
@@ -74,8 +74,8 @@ flowchart LR
 Maintenance notes:
 
 - Add a new browser-loaded script to the right `runtimeEntryGroups` entry before any file that reads its `window.FoodAnimals...` export.
-- After changing browser-loaded scripts, run `npm run build:runtime` and then `npm run update:script-versions` to regenerate bundles and cache tokens.
-- `npm run check:runtime-bundles` verifies bundle freshness; `npm run check:assets` validates literal asset and source references.
+- After changing browser-loaded scripts or styles, run `npm run build:runtime` (which automatically updates script and stylesheet content-hashed cache tokens via `update:script-versions`).
+- `npm run check:runtime-bundles` verifies bundle and external `.map` sourcemap freshness; `npm run check:start-menu-parity` verifies `index.html` and `local-test-pages/start-menu.html` stay structurally aligned; `npm run check:assets` validates literal asset and source references.
 
 ## Module Families
 
@@ -232,7 +232,7 @@ Common query params:
 - `?seed=<value>` reproduces the same shop, reward, enemy, combat, and particle random stream for debugging.
 - `?theme=cozy` or `?theme=horror` requests a presentation theme.
 - `?reality=cozy` or `?reality=horror` forces the reality layer.
-- `?screen=conversation&story=level2|level3|level5|level10|level15|level20PreFinal|level20FinalTabs` opens specific in-game conversation milestones.
+- `?screen=conversation&story=level2|level3|level4|level5|level10|level15|level20PreFinal|level20FinalTabs` opens specific in-game conversation milestones.
 - `?screen=level-10`, `?screen=final-fight`, and `?screen=victory-epilogue` jump to major late-game routes.
 - `?start=battle` begins supported boss/final routes immediately in battle.
 

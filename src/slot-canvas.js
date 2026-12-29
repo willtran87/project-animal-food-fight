@@ -37,8 +37,8 @@
 
   function mergeBadgeRect(x, y, w, h, horror = false) {
     const badgeW = horror ? 46 : 58;
-    const badgeH = 16;
-    return { x: x - badgeW / 2, y: y - h / 2 + 8, w: badgeW, h: badgeH };
+    const badgeH = 13;
+    return { x: x - badgeW / 2, y: y - h / 2 - 7, w: badgeW, h: badgeH };
   }
 
   function unlockPanelRect(x, y, w, h) {

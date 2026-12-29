@@ -16,7 +16,12 @@ const only = onlyArg ? new Set(onlyArg.slice("--only=".length).split(",").map((v
 const apiKey = process.env.ELEVENLABS_API_KEY;
 
 function outputPathFor(track) {
-  return path.join(audioDir, track.file);
+  const resolved = path.resolve(audioDir, String(track?.file || ""));
+  const rel = path.relative(audioDir, resolved);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`Refusing to write track outside assets/audio: ${track?.file}`);
+  }
+  return resolved;
 }
 
 function selectedTracks() {
@@ -38,6 +43,7 @@ async function generateTrack(track) {
 
   const response = await fetch("https://api.elevenlabs.io/v1/music?output_format=mp3_48000_192", {
     method: "POST",
+    signal: AbortSignal.timeout(120_000),
     headers: {
       "Content-Type": "application/json",
       "xi-api-key": apiKey,

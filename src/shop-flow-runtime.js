@@ -4,14 +4,22 @@
   function rerollDecision(options = {}) {
     if (options.phase && options.phase !== "prep") return { ok: false, reason: "wrongPhase" };
     if (options.free) return { ok: true, spendGold: 0, consumeFreeRoll: false, incrementRolls: false };
-    const cost = Math.max(0, Number(options.cost) || 0);
     const freeRolls = Math.max(0, Math.floor(Number(options.freeRolls) || 0));
+    if (freeRolls > 0) {
+      return {
+        ok: true,
+        spendGold: 0,
+        consumeFreeRoll: true,
+        incrementRolls: false,
+      };
+    }
+    const cost = Math.max(0, Number(options.cost) || 0);
     if ((Number(options.gold) || 0) < cost) return { ok: false, reason: "insufficientGold", cost };
     return {
       ok: true,
-      spendGold: freeRolls > 0 ? 0 : cost,
-      consumeFreeRoll: freeRolls > 0,
-      incrementRolls: freeRolls <= 0,
+      spendGold: cost,
+      consumeFreeRoll: false,
+      incrementRolls: true,
     };
   }
 

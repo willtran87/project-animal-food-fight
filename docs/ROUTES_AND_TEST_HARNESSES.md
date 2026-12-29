@@ -39,6 +39,7 @@ flowchart LR
 | `story`, `conversation`, or `id` | Story ids/aliases | Selects a story route when `screen` is a conversation route, or directly when provided. |
 | `start`, `phase`, or `mode` | `battle`, `start`, `true`, `1`, `yes`, `auto` | Starts supported boss/final routes in battle. Also participates in run-mode parsing, so use carefully. |
 | `runMode`, `run`, or `mode` | `story`, `infinite`, `endless`, `arcade`, `freeplay`, `free-play` | Selects story or infinite mode. |
+| `seed` | String seed | Seeds the deterministic run RNG stream. |
 | `stage` or `at` | `crawl`, `message`, `static`, `fade`, `ideal`, `reboot` | Jumps the victory epilogue to a later beat. |
 | `t` or `elapsed` | seconds | Sets victory epilogue elapsed time where supported. |
 
@@ -48,6 +49,7 @@ Music cycler params:
 | --- | --- | --- |
 | `track` | A music track id such as `market` or `horror-battle` | Opens the cycler on that track. |
 | `theme` | `cozy`, `horror` | Filters the track list and selects the first matching track when `track` is absent. |
+| `version` | `original`, `v2`, `v3` | Selects the music track arrangement version in `local-test-pages/music.html`. |
 | `cycle` | `1`, `true`, `yes`, `on` | Enables timed track cycling. |
 
 ## Route Aliases
@@ -72,6 +74,7 @@ Current milestone ids:
 
 - `level2`
 - `level3`
+- `level4`
 - `level5`
 - `level10`
 - `level15`
@@ -101,6 +104,7 @@ These pages iframe the real game renderer:
 | `local-test-pages/conversation-horror.html` | `game.html?screen=conversation-horror&reality=horror` |
 | `local-test-pages/conversation-level2.html` | `game.html?screen=conversation&story=level2` |
 | `local-test-pages/conversation-level3.html` | `game.html?screen=conversation&story=level3` |
+| `local-test-pages/conversation-level4.html` | `game.html?screen=conversation&story=level4` |
 | `local-test-pages/conversation-level5.html` | `game.html?screen=conversation&story=level5` |
 | `local-test-pages/conversation-level10.html` | `game.html?screen=conversation&story=level10` |
 | `local-test-pages/conversation-level15.html` | `game.html?screen=conversation&story=level15` |

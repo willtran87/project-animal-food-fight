@@ -7,6 +7,10 @@
     return labels.short ? labels.short(unit) : unit?.short || unitName(unit, labels);
   }
 
+  function isDecoy(unit) {
+    return Boolean(unit?.isDecoy || unit?.decoySourceUid != null || unit?.itemDecoySourceUid != null);
+  }
+
   function ledgerUnit(unit, labels = {}) {
     return {
       uid: unit.uid,
@@ -15,6 +19,7 @@
       short: unitShort(unit, labels),
       typeId: unit.typeId,
       tier: unit.tier,
+      isDecoy: isDecoy(unit),
       damageDealt: 0,
       damageTaken: 0,
       healingReceived: 0,
@@ -119,8 +124,9 @@
   function addEventToFlow(flow, ledger, entry) {
     const sourceSide = entry.sourceUid != null ? ledger.units[entry.sourceUid]?.side || null : null;
     const targetSide = entry.targetUid != null ? ledger.units[entry.targetUid]?.side || null : null;
+    const hostile = entry.sourceUid !== entry.targetUid && (!targetSide || sourceSide !== targetSide);
     if (entry.type === "damage") {
-      if (sourceSide === "ally") {
+      if (sourceSide === "ally" && hostile) {
         flow.damageDealt += entry.amount || 0;
         if (entry.kind === "status") flow.statusDamage += entry.amount || 0;
       }
@@ -129,7 +135,9 @@
       if (entry.kind === "heal") flow.healing += entry.amount || 0;
       else flow.shielding += entry.amount || 0;
     } else if (entry.type === "ko") {
-      if (sourceSide === "ally") flow.kos += 1;
+      const targetUnit = entry.targetUid != null ? ledger.units[entry.targetUid] : null;
+      if (targetUnit?.isDecoy || entry.targetIsDecoy) return;
+      if (sourceSide === "ally" && hostile) flow.kos += 1;
       if (targetSide === "ally") flow.losses += 1;
     }
   }
@@ -166,6 +174,7 @@
       amount: event.amount || 0,
       hpDamage: event.hpDamage || 0,
       shieldDamage: event.shieldDamage || 0,
+      ...(event.targetIsDecoy ? { targetIsDecoy: true } : {}),
       text: event.text || "",
     };
     entry.text = eventText(ledger, entry);
@@ -242,11 +251,14 @@
     targetTotals.shieldAbsorbed += Math.max(0, shieldDamage || 0);
     if (source) {
       const sourceSide = source.side || (targetSide === "ally" ? "enemy" : "ally");
+      const hostile = source.uid !== target.uid && sourceSide !== targetSide;
       const sourceEntry = ensureUnit(ledger, source, options.labels);
-      if (sourceEntry) sourceEntry.damageDealt += impact;
-      const sourceTotals = ensureSide(ledger, sourceSide);
-      sourceTotals.damageDealt += impact;
-      if (kind === "status") sourceTotals.statusDamageDealt += impact;
+      if (hostile) {
+        if (sourceEntry) sourceEntry.damageDealt += impact;
+        const sourceTotals = ensureSide(ledger, sourceSide);
+        sourceTotals.damageDealt += impact;
+        if (kind === "status") sourceTotals.statusDamageDealt += impact;
+      }
     }
     recordEvent(battle, {
       type: "damage",
@@ -263,15 +275,20 @@
   function recordKo(battle, source, target, options = {}) {
     const ledger = battle?.ledger;
     if (!ledger || !target) return false;
+    const targetSide = target.side || "enemy";
     const targetEntry = ensureUnit(ledger, target, options.labels);
+    const targetIsDecoy = Boolean(targetEntry?.isDecoy || isDecoy(target));
     if (targetEntry) targetEntry.defeated = true;
-    if (source) {
-      const sourceSide = source.side || "ally";
+    if (source && !targetIsDecoy) {
+      const sourceSide = source.side || (targetSide === "ally" ? "enemy" : "ally");
+      const hostile = source.uid !== target.uid && sourceSide !== targetSide;
       const sourceEntry = ensureUnit(ledger, source, options.labels);
-      if (sourceEntry) sourceEntry.kos += 1;
-      ensureSide(ledger, sourceSide).kos += 1;
+      if (hostile) {
+        if (sourceEntry) sourceEntry.kos += 1;
+        ensureSide(ledger, sourceSide).kos += 1;
+      }
     }
-    recordEvent(battle, { type: "ko", kind: "ko", source: source || null, target, amount: 1 }, options);
+    recordEvent(battle, { type: "ko", kind: "ko", source: source || null, target, targetIsDecoy, amount: 1 }, options);
     return true;
   }
 
@@ -295,8 +312,8 @@
     const ledger = battle?.ledger;
     if (!ledger) return null;
     const units = Object.values(ledger.units);
-    const allyUnits = units.filter((unit) => unit.side === "ally");
-    const enemyUnits = units.filter((unit) => unit.side === "enemy");
+    const allyUnits = units.filter((unit) => unit.side === "ally" && !unit.isDecoy);
+    const enemyUnits = units.filter((unit) => unit.side === "enemy" && !unit.isDecoy);
     const topDamage = allyUnits.reduce((best, unit) => (unit.damageDealt > (best?.damageDealt || 0) ? unit : best), null);
     const topProtected = allyUnits.reduce((best, unit) => {
       const score = unit.healingReceived + unit.shieldingReceived;

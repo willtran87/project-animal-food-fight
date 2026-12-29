@@ -36,21 +36,32 @@
     const fontSize = options.fontSize ?? 7;
     const minWidth = options.minWidth ?? 28;
     const textFor = typeof options.textFor === "function" ? options.textFor : (traitId) => String(traitId || "");
+    const shortTextFor = typeof options.shortTextFor === "function" ? options.shortTextFor : null;
     const measure = typeof options.measure === "function"
       ? options.measure
       : (text) => String(text || "").length * fontSize * 0.66;
+    const font = `900 ${fontSize}px Inter, sans-serif`;
     const chips = [];
     let cursor = x;
     let row = 0;
-    const fittedWidths = options.fitRow && maxRows === 1 ? (traits || []).map((traitId) =>
-      Math.max(minWidth, Math.ceil(measure(textFor(traitId), `900 ${fontSize}px Inter, sans-serif`) + 8))
+    const list = traits || [];
+    let labelFor = textFor;
+    let fittedWidths = options.fitRow && maxRows === 1 ? list.map((traitId) =>
+      Math.max(minWidth, Math.ceil(measure(labelFor(traitId), font) + 8))
     ) : null;
-    const desiredWidth = fittedWidths?.reduce((sum, width) => sum + width, 0) || 0;
-    const fitScale = desiredWidth ? Math.min(1, Math.max(0, maxWidth - gap * (fittedWidths.length - 1)) / desiredWidth) : 1;
+    let desiredWidth = fittedWidths?.reduce((sum, width) => sum + width, 0) || 0;
+    let fitScale = desiredWidth ? Math.min(1, Math.max(0, maxWidth - gap * Math.max(0, fittedWidths.length - 1)) / desiredWidth) : 1;
+    if (fittedWidths && shortTextFor && fitScale < 0.9) {
+      labelFor = shortTextFor;
+      fittedWidths = list.map((traitId) =>
+        Math.max(12, Math.ceil(measure(labelFor(traitId), font) + 8))
+      );
+      desiredWidth = fittedWidths.reduce((sum, width) => sum + width, 0);
+      fitScale = desiredWidth ? Math.min(1, Math.max(0, maxWidth - gap * Math.max(0, fittedWidths.length - 1)) / desiredWidth) : 1;
+    }
 
-    (traits || []).forEach((traitId, index) => {
-      const text = textFor(traitId);
-      const font = `900 ${fontSize}px Inter, sans-serif`;
+    list.forEach((traitId, index) => {
+      const text = labelFor(traitId);
       let width = Math.max(minWidth, Math.ceil(measure(text, font) + 8));
       if (fittedWidths) width = Math.floor(fittedWidths[index] * fitScale);
       if (cursor + width > x + maxWidth) {
@@ -59,7 +70,7 @@
         cursor = x;
       }
       width = Math.min(width, maxWidth);
-      if (width < minWidth) return;
+      if (width < (fittedWidths ? 1 : minWidth)) return;
       const chip = {
         traitId,
         text,
@@ -76,6 +87,7 @@
 
     return {
       chips,
+      fitScale,
       gap,
       rowHeight,
       maxRows,

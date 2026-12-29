@@ -73,9 +73,9 @@
     if (reward.type === "gold") {
       result.goldAdded = addGold(state, reward.amount, maxGold);
     } else if (reward.type === "freeRolls") {
-      state.freeRolls += reward.amount;
+      state.freeRolls = Math.max(0, (Number(state.freeRolls) || 0) + (Number(reward.amount) || 0));
     } else if (reward.type === "arenaScout") {
-      state.freeRolls += reward.freeRolls || 0;
+      state.freeRolls = Math.max(0, (Number(state.freeRolls) || 0) + (Number(reward.freeRolls) || 0));
       state.arenaScout = {
         arenaId: reward.arenaId,
         arenaShort: reward.arenaShort,
@@ -94,10 +94,10 @@
       };
     } else if (reward.type === "arenaHold") {
       state.keepArenaNextRound = true;
-      state.freeRolls += reward.freeRolls || 0;
+      state.freeRolls = Math.max(0, (Number(state.freeRolls) || 0) + (Number(reward.freeRolls) || 0));
     } else if (reward.type === "arenaPurse") {
       result.goldAdded = addGold(state, reward.amount, maxGold);
-      state.freeRolls += reward.freeRolls || 0;
+      state.freeRolls = Math.max(0, (Number(state.freeRolls) || 0) + (Number(reward.freeRolls) || 0));
     } else if (reward.type === "shopSlotUnlock") {
       if (!helpers.openShopSlot?.(reward.slotIndex)) result.fallback = goldFallback(state, Math.min(25, reward.amount || 0), maxGold, "shopSlotUnavailable");
     } else if (reward.type === "upgradeDiscount") {

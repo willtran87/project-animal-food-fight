@@ -28,7 +28,9 @@
 
   function advanceTransition(transition, dt) {
     if (!transition) return null;
-    transition.elapsed = Math.min(transition.duration, transition.elapsed + dt);
+    const current = Number.isFinite(transition.elapsed) ? transition.elapsed : 0;
+    const step = Math.max(0, Number(dt) || 0);
+    transition.elapsed = Math.min(transition.duration, current + step);
     return transition;
   }
 

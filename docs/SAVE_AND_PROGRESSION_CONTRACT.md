@@ -75,9 +75,10 @@ Record shape:
 
 - `active === true`
 - `route` is a string
-- `snapshot` exists and is an object
+- `snapshot` exists, is a non-array object, and matches `SAVE_VERSION` (when `version` is present)
+- `snapshot.state` exists and is a non-array object (`isValidSnapshotState()` additionally validates phase, core counters, and slot array lengths on restore)
 
-`targetUrl()` takes the saved route's query/hash, maps it onto the current game target URL, and adds:
+`targetUrl()` validates same-origin/protocol safety, copies only allowlisted run parameters (`theme`, `reality`, `runMode`, `run`, `mode` within allowed run modes, and `seed`) onto the current game target URL, and adds:
 
 ```text
 from=start-menu
@@ -86,7 +87,7 @@ continue=1
 
 ## Autosave Behavior
 
-`src/game.js` autosaves active runs roughly every `0.75` seconds when storage is available and the current route/state is eligible. It also saves on `pagehide`.
+`src/game.js` autosaves active runs roughly every `5` seconds when storage is available, `phase !== "battle"`, no menu-navigation transition is active, and the current route is not a harness/preview route. It also saves on `visibilitychange` (when hidden) and `pagehide`.
 
 The active run should be cleared when:
 
@@ -104,7 +105,7 @@ The menu reads several flags to decide available actions and themes:
 - `horror-menu-unlocked`: explicitly unlocks the horror menu option.
 - `active-run`: controls Continue Run availability.
 
-The start menu listens for `storage` events for these keys so another tab or iframe can update menu state.
+The start menu listens for `storage` events for these keys (plus `start-menu-settings` and `event.key === null` from `localStorage.clear()`) so another tab or iframe can update menu state.
 
 ## Session Transition Flags
 
