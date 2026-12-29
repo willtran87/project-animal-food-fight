@@ -2,7 +2,7 @@
   "name": "project-food-animals",
   "private": true,
   "devDependencies": {
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "playwright": "1.60.0"
   },
   "scripts": {
